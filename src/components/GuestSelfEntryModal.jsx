@@ -19,9 +19,15 @@ export default function GuestSelfEntryModal({
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState('qr'); // 'qr' (default for customer scan) | 'tablet'
+  const [useAllRooms, setUseAllRooms] = useState(false); // Default to single room being focused
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completedBooking, setCompletedBooking] = useState(null);
+
+  const activeRooms = useMemo(() => {
+    if (!useAllRooms || allRooms.length <= 1) return room ? [room] : [];
+    return allRooms;
+  }, [useAllRooms, allRooms, room]);
 
   const [form, setForm] = useState({
     guestName: '',
@@ -38,9 +44,9 @@ export default function GuestSelfEntryModal({
     if (typeof window === 'undefined') return '';
     const base = window.location.origin;
     const rId = room?.number || room?.id || '';
-    const rIds = (allRooms.length > 1 ? allRooms.map(r => r.number || r.id).join(',') : rId);
+    const rIds = (activeRooms.length > 1 ? activeRooms.map(r => r.number || r.id).join(',') : rId);
     return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&new=1`;
-  }, [room, allRooms, checkIn, checkOut]);
+  }, [room, activeRooms, checkIn, checkOut]);
 
   const qrImageUrl = useMemo(() => {
     return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=8&data=${encodeURIComponent(guestLink)}`;
@@ -154,7 +160,7 @@ export default function GuestSelfEntryModal({
                 ໃຫ້ລູກຄ້າປ້ອນຂໍ້ມູນເອງ (QR Code / ແທັບເລັດ)
               </div>
               <div style={{ fontSize: '0.74rem', color: '#86efac', marginTop: '2px' }}>
-                ຫ້ອງ: {allRooms.length > 1 ? allRooms.map(r => r.number).join(', ') : room?.number} · {formatDate(checkIn)} ຫາ {formatDate(checkOut)} ({nights} ຄືນ)
+                ຫ້ອງ: {activeRooms.length > 1 ? activeRooms.map(r => r.number).join(', ') : (room?.number || activeRooms[0]?.number)} · {formatDate(checkIn)} ຫາ {formatDate(checkOut)} ({nights} ຄືນ)
               </div>
             </div>
           </div>
@@ -414,9 +420,30 @@ export default function GuestSelfEntryModal({
                 <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#183D2D', marginBottom: '4px' }}>
                   📱 ໃຫ້ລູກຄ້າສະແກນ QR ດ້ວຍກ້ອງມືຖື
                 </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '12px' }}>
                   ລູກຄ້າຈະເຫັນໜ້າຟອມປ້ອນຊື່, ເບີໂທ ແລະ ຮັບ QR ໂອນເງິນໃນມືຖືຂອງຕົນເອງທັນທີ
                 </div>
+
+                {allRooms.length > 1 && (
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${!useAllRooms ? 'btn-success' : 'btn-secondary'}`}
+                      style={{ fontSize: '0.78rem', padding: '5px 12px', fontWeight: !useAllRooms ? 800 : 600 }}
+                      onClick={() => setUseAllRooms(false)}
+                    >
+                      🔘 ຫ້ອງດຽວ: ຫ້ອງ {room?.number}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${useAllRooms ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ fontSize: '0.78rem', padding: '5px 12px', fontWeight: useAllRooms ? 800 : 600 }}
+                      onClick={() => setUseAllRooms(true)}
+                    >
+                      👥 ທຸກຫ້ອງທີ່ເລືອກ ({allRooms.map(r => r.number).join(', ')})
+                    </button>
+                  </div>
+                )}
 
                 <div style={{
                   display: 'inline-block',

@@ -264,7 +264,8 @@ export default function CashierPage({ navigate }) {
       return;
     }
     setSelectedRoomId(entry.room.id);
-    setExtraRoomIds(prev => prev.filter(id => id !== entry.room.id));
+    setExtraRoomIds([]);
+    setShowMultiRoomPicker(false);
     if (entry.status === 'available') {
       const base = isToday ? today : viewDate;
       setCheckInDate(base);
@@ -1226,26 +1227,50 @@ export default function CashierPage({ navigate }) {
                   <span style={{ color: 'var(--text-muted)' }}>
                     🚪 {L(`ອອກວັນທີ: ${formatDate(checkOutDate)}`, `Out: ${checkOutDate}`)}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{
-                      fontSize: '0.74rem',
-                      color: showMultiRoomPicker || extraRoomIds.length > 0 ? '#1e40af' : '#166534',
-                      background: showMultiRoomPicker || extraRoomIds.length > 0 ? '#eff6ff' : '#f0fdf4',
-                      border: showMultiRoomPicker || extraRoomIds.length > 0 ? '1.5px solid #93c5fd' : '1px solid #86efac',
-                      padding: '3px 8px',
-                      fontWeight: 800,
-                      borderRadius: '6px',
-                    }}
-                    onClick={() => setShowMultiRoomPicker(v => !v)}
-                  >
-                    {showMultiRoomPicker
-                      ? L('▴ ປິດເລືອກຫຼາຍຫ້ອງ', '▴ Close')
-                      : (extraRoomIds.length > 0
-                          ? L(`🏨 ເລືອກແລ້ວ ${extraRoomIds.length + 1} ຫ້ອງ`, `🏨 Selected ${extraRoomIds.length + 1} rooms`)
-                          : L('🏨 ➕ ເລືອກຫຼາຍຫ້ອງ (ກຸ່ມ)', '🏨 ➕ Multi-room'))}
-                  </button>
+                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                    {extraRoomIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        style={{
+                          fontSize: '0.72rem',
+                          color: '#dc2626',
+                          padding: '3px 6px',
+                          fontWeight: 700,
+                          border: '1px solid #fecaca',
+                          borderRadius: '6px',
+                          background: '#fff5f5',
+                        }}
+                        onClick={() => {
+                          setExtraRoomIds([]);
+                          setShowMultiRoomPicker(false);
+                        }}
+                        title="ຍົກເລີກການເລືອກຫຼາຍຫ້ອງ"
+                      >
+                        ✕ ລ້າງອອກ (ເລືອກຫ້ອງດຽວ)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{
+                        fontSize: '0.74rem',
+                        color: showMultiRoomPicker || extraRoomIds.length > 0 ? '#1e40af' : '#166534',
+                        background: showMultiRoomPicker || extraRoomIds.length > 0 ? '#eff6ff' : '#f0fdf4',
+                        border: showMultiRoomPicker || extraRoomIds.length > 0 ? '1.5px solid #93c5fd' : '1px solid #86efac',
+                        padding: '3px 8px',
+                        fontWeight: 800,
+                        borderRadius: '6px',
+                      }}
+                      onClick={() => setShowMultiRoomPicker(v => !v)}
+                    >
+                      {showMultiRoomPicker
+                        ? L('▴ ປິດເລືອກຫຼາຍຫ້ອງ', '▴ Close')
+                        : (extraRoomIds.length > 0
+                            ? L(`🏨 ເລືອກແລ້ວ ${extraRoomIds.length + 1} ຫ້ອງ`, `🏨 Selected ${extraRoomIds.length + 1} rooms`)
+                            : L('🏨 ➕ ເລືອກຫຼາຍຫ້ອງ (ກຸ່ມ)', '🏨 ➕ Multi-room'))}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Multi-Room Group Booking Selector (collapsible) */}
