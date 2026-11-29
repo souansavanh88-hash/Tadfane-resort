@@ -51,39 +51,31 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
   }, [targetRoom, roomId, initialCheckIn]);
 
   const [completedBooking, setCompletedBooking] = useState(null);
-  const [form, setForm] = useState(() => {
-    let name = '';
-    let phone = '';
-    let nat = 'ລາວ';
-    try {
-      if (typeof window !== 'undefined') {
-        const last = localStorage.getItem('tadfane_last_guest_profile');
-        if (last) {
-          const p = JSON.parse(last);
-          name = p.guestName || '';
-          phone = p.guestPhone || '';
-          nat = p.guestNationality || 'ລາວ';
-        }
-      }
-    } catch {}
-    return {
-      guestName: name,
-      guestPhone: phone,
-      guestNationality: nat,
-      passportNo: '',
-      notes: '',
-    };
+  const [form, setForm] = useState({
+    guestName: '',
+    guestPhone: '',
+    guestNationality: 'ລາວ',
+    passportNo: '',
+    notes: '',
   });
 
   // Re-sync with localStorage whenever storageKey changes (e.g. when scanning a new room)
   useEffect(() => {
     if (!storageKey) return;
-    // When opened via fresh QR code from cashier (&new=1), always start clean and reset state
+    // When opened via fresh QR code from cashier (&new=1), always start clean with empty form
     if (isNewScan) {
       try {
         localStorage.removeItem(storageKey);
+        localStorage.removeItem('tadfane_last_guest_profile');
       } catch {}
       setCompletedBooking(null);
+      setForm({
+        guestName: '',
+        guestPhone: '',
+        guestNationality: 'ລາວ',
+        passportNo: '',
+        notes: '',
+      });
       return;
     }
     try {
@@ -96,29 +88,12 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
         }
       } else {
         setCompletedBooking(null);
-        // Pre-fill guest name & phone from last profile to make booking multiple rooms fast
-        setForm(prev => {
-          let name = prev.guestName;
-          let phone = prev.guestPhone;
-          let nat = prev.guestNationality || 'ລາວ';
-          if (!name || !phone) {
-            try {
-              const last = localStorage.getItem('tadfane_last_guest_profile');
-              if (last) {
-                const p = JSON.parse(last);
-                name = name || p.guestName || '';
-                phone = phone || p.guestPhone || '';
-                nat = nat || p.guestNationality || 'ລາວ';
-              }
-            } catch {}
-          }
-          return {
-            guestName: name,
-            guestPhone: phone,
-            guestNationality: nat,
-            passportNo: '',
-            notes: '',
-          };
+        setForm({
+          guestName: '',
+          guestPhone: '',
+          guestNationality: 'ລາວ',
+          passportNo: '',
+          notes: '',
         });
       }
     } catch (e) {
@@ -225,11 +200,6 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
       // Save to localStorage under this room's specific key
       try {
         localStorage.setItem(storageKey, JSON.stringify({ booking: res, form }));
-        localStorage.setItem('tadfane_last_guest_profile', JSON.stringify({
-          guestName: form.guestName.trim(),
-          guestPhone: form.guestPhone.trim(),
-          guestNationality: form.guestNationality || 'ລາວ',
-        }));
       } catch (err) {
         console.warn('Failed to save booking to localStorage', err);
       }
@@ -508,8 +478,16 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
               onClick={() => {
                 try {
                   if (storageKey) localStorage.removeItem(storageKey);
+                  localStorage.removeItem('tadfane_last_guest_profile');
                 } catch {}
                 setCompletedBooking(null);
+                setForm({
+                  guestName: '',
+                  guestPhone: '',
+                  guestNationality: 'ລາວ',
+                  passportNo: '',
+                  notes: '',
+                });
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             >
