@@ -1,7 +1,7 @@
 {
   "name": "tadfane-resort",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,10 @@
     "reset-password": "node server/reset-password.js",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node server/selftest.js"
+    "test": "node server/selftest.js",
+    "test:cloud": "node scripts/testCloudSecurity.mjs",
+    "migrate:cloud-auth": "node scripts/migrateToFirebaseAuth.mjs",
+    "deploy": "vite build && firebase deploy --only hosting,firestore:rules"
   },
   "engines": {
     "node": ">=20"

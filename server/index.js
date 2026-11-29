@@ -270,7 +270,7 @@ function publicBookingView(b) {
   const room = db().collections.rooms.find(r => r.id === b.roomId);
   // eslint-disable-next-line no-unused-vars
   const { payments, ...rest } = b;
-  return { ...rest, roomNumber: room?.number || b.roomId, roomType: room?.type || b.roomType || 'standard', roomPrice: b.roomPrice || room?.price };
+  return { ...rest, roomNumber: room?.number || b.roomId, roomType: room?.type || b.roomType || 'single', roomPrice: b.roomPrice || room?.price };
 }
 
 // ================== VALIDATION ==================

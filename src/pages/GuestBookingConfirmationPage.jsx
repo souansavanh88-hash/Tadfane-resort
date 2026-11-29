@@ -1,11 +1,16 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useToast } from '../components/ToastProvider';
 import { decodeBookingPayload, buildBookingPayload } from '../utils/bookingShare';
 import SignaturePadModal from '../components/SignaturePadModal';
 import { formatCurrency } from '../data/initialData';
+import { generateVoucherCanvas } from '../utils/voucherCanvas';
 
 const ROOM_TYPES_LABEL = {
+  single: { lo: 'Single', en: 'Single Room', th: 'ห้อง Single', vi: 'Phòng Single' },
+  double: { lo: 'Double', en: 'Double Room', th: 'ห้อง Double', vi: 'Phòng Double' },
+  twin: { lo: 'Twin', en: 'Twin Room', th: 'ห้อง Twin', vi: 'Phòng Twin' },
+  triple: { lo: 'Triple', en: 'Triple Room', th: 'ห้อง Triple', vi: 'Phòng Triple' },
   standard: { lo: 'Standard', en: 'Standard Room', th: 'ห้อง Standard', vi: 'Phòng Standard' },
   superior: { lo: 'Superior', en: 'Superior Room', th: 'ห้อง Superior', vi: 'Phòng Superior' },
   deluxe: { lo: 'Deluxe', en: 'Deluxe Room', th: 'ห้อง Deluxe', vi: 'Phòng Deluxe' },
@@ -162,11 +167,11 @@ export default function GuestBookingConfirmationPage({
     // 3. Fallback dummy placeholder
     return {
       id: bookingId || 'BK-ONLINE',
-      guestName: 'ແຂກຜູ້ມີກຽດ',
-      guestFirstName: 'ແຂກຜູ້ມີກຽດ',
+      guestName: '',
+      guestFirstName: '',
       guestLastName: '',
       roomNumber: '101',
-      roomType: 'standard',
+      roomType: 'single',
       checkIn: new Date().toISOString().split('T')[0],
       checkOut: new Date(Date.now() + 86400000).toISOString().split('T')[0],
       nights: 1,
@@ -223,6 +228,65 @@ export default function GuestBookingConfirmationPage({
     }
   };
 
+  const [voucherImageUrl, setVoucherImageUrl] = useState(null);
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownloadVoucher = async () => {
+    setDownloading(true);
+    try {
+      const canvas = await generateVoucherCanvas(bookingData, roomObj, hotelInfo);
+      if (!canvas) {
+        window.print();
+        setDownloading(false);
+        return;
+      }
+      const dataUrl = canvas.toDataURL('image/png');
+      setVoucherImageUrl(dataUrl);
+
+      // 1. If Web Share API is available (iOS / Android native Share Sheet)
+      if (canvas.toBlob && navigator.canShare) {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          try {
+            const fileName = `tadfane-booking-${bookingData?.id || 'voucher'}.png`;
+            const file = new File([blob], fileName, { type: 'image/png' });
+            if (navigator.canShare({ files: [file] })) {
+              navigator.share({
+                files: [file],
+                title: `ໃບຈອງຫ້ອງພັກ - ${hotelInfo?.name || 'ຣີສອດຕາດຟານ'}`,
+                text: `ໃບຢືນຢັນການຈອງຫ້ອງພັກ #${bookingData?.id || ''}`,
+              }).catch(() => {
+                // User dismissed share dialog
+              });
+              return;
+            }
+          } catch {
+            // fallback
+          }
+        }, 'image/png');
+      }
+
+      // 2. Direct download trigger
+      try {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = `tadfane-booking-${bookingData?.id || 'voucher'}.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch {
+        // fallback
+      }
+
+      toast('📥 ສ້າງໃບຈອງສຳເລັດແລ້ວ! ທ່ານສາມາດກົດບັນທຶກ ຫຼື ແຕະຮູບຄ້າງໄວ້ເພື່ອ Save to Photos', 'success');
+    } catch (e) {
+      console.warn('Voucher canvas export error:', e);
+      window.print();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   // If publicToken is present, fetch the fresh booking from server
   useEffect(() => {
     let active = true;
@@ -230,7 +294,14 @@ export default function GuestBookingConfirmationPage({
       fetchPublicBooking(bookingId, publicToken)
         .then(fresh => {
           if (active && fresh) {
-            setBookingData(prev => ({ ...prev, ...fresh }));
+            setBookingData(prev => {
+              const updated = { ...prev, ...fresh };
+              if (fresh.guestName) {
+                updated.guestName = fresh.guestName;
+                updated.guestFirstName = fresh.guestFirstName || fresh.guestName;
+              }
+              return updated;
+            });
             if (fresh.signatureDataUrl) {
               setSignatureDataUrl(fresh.signatureDataUrl);
               setSignedAt(fresh.signedAt || '');
@@ -309,7 +380,7 @@ export default function GuestBookingConfirmationPage({
         <div style={{ maxWidth: '980px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '1.4rem' }}>🏨</span>
+              <img src="/logo-icon.jpg" alt="Tad Fane Resort" style={{ width: '40px', height: '40px', objectFit: 'contain', background: '#fff', borderRadius: '10px', flexShrink: 0 }} />
               <div>
                 <div style={{ fontSize: '1.05rem', fontWeight: 800, letterSpacing: '0.3px' }}>
                   {hotelInfo?.name || 'ຣີສອດຕາດຟານ'} · Tad Fane Resort
@@ -365,106 +436,25 @@ export default function GuestBookingConfirmationPage({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
+                cursor: 'pointer',
               }}
-              onClick={() => window.print()}
+              onClick={handleDownloadVoucher}
+              disabled={downloading}
             >
               <span>📥</span>
-              <span>Save PDF</span>
+              <span>{downloading ? 'ກຳລັງສ້າງ...' : 'ດາວໂຫຼດ'}</span>
             </button>
 
-            {onGoLogin && (
-              <button
-                type="button"
-                style={{
-                  background: 'rgba(255, 255, 255, 0.15)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  fontSize: '0.72rem',
-                  padding: '5px 8px',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                }}
-                onClick={onGoLogin}
-                title="ກັບຄືນສູ່ໜ້າພະນັກງານ (Login)"
-              >
-                🔐 ພະນັກງານ
-              </button>
-            )}
           </div>
         </div>
       </header>
 
-      {/* Guest Mobile Action Notice Banner */}
-      <div className="no-print" style={{ maxWidth: '980px', margin: '14px auto 0', padding: '0 14px' }}>
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: '14px',
-            padding: '14px 18px',
-            boxShadow: '0 4px 15px rgba(0,0,0,0.06)',
-            borderLeft: '5px solid #2d6a4f',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}
-        >
-          <div>
-            <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span>📄</span>
-              <span>ໃບຢືນຢັນການຈອງຫ້ອງພັກ & ລົງທະບຽນຂອງທ່ານ</span>
-              {signatureDataUrl ? (
-                <span style={{ background: '#dcfce7', color: '#166534', fontSize: '0.75rem', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
-                  ✅ ເຊັນຊື່ແລ້ວ
-                </span>
-              ) : (
-                <span style={{ background: '#ffedd5', color: '#c2410c', fontSize: '0.75rem', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
-                  ✍️ ລໍຖ້າລາຍເຊັນ
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '4px' }}>
-              ທ່ານສາມາດກວດສອບຂໍ້ມູນ, ເຊັນຊື່ຢືນຢັນດ້ວຍນິ້ວມືຜ່ານໜ້າຈໍມືຖື ແລະ ກົດ <strong>"Save PDF"</strong> ເພື່ອໂຫຼດເກັບໄວ້ໃນໂທລະສັບຂອງທ່ານໄດ້ທັນທີ
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              className="btn"
-              style={{
-                background: '#d96528',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: '0.85rem',
-                padding: '8px 16px',
-                borderRadius: '8px',
-                boxShadow: '0 4px 12px rgba(217,101,40,0.3)',
-              }}
-              onClick={() => setShowSigPad(true)}
-            >
-              ✍️ {signatureDataUrl ? 'ແກ້ໄຂລາຍເຊັນ' : 'ເຊັນຊື່ຢືນຢັນ'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ fontSize: '0.85rem', padding: '8px 14px', borderRadius: '8px' }}
-              onClick={() => window.print()}
-            >
-              🖨️ ດາວໂຫຼດ PDF
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Main Printable A4 Paper Pages (Page 1 & Page 2) */}
-      <div className="reg-scroll-area" style={{ padding: '16px 10px', display: 'flex', justifyContent: 'center' }}>
-        <div className="reg-printable reg-a4-stack" style={{ margin: '0 auto' }}>
+      <div className="reg-scroll-area" style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
+        <div className="reg-printable reg-a4-stack" style={{ margin: '0 auto', width: '100%', maxWidth: '860px', boxSizing: 'border-box' }}>
           {/* ================= PAGE 1 OF 2: BOOKING, GUEST & PAYMENT ================= */}
           <div className="reg-paper reg-a4-page">
-            <div className="reg-page-badge">📄 ໃບທີ 1 / 2</div>
+            <div className="reg-page-badge">📄 ໃບຢືນຢັນການຈອງ</div>
             <div className="reg-paper-header">
               <div className="reg-hotel-brand">
                 <div className="reg-hotel-name">
@@ -476,8 +466,8 @@ export default function GuestBookingConfirmationPage({
               </div>
               <h1 className="reg-doc-title">
                 {formLang === 'bi'
-                  ? 'ໃບຢືນຢັນການຈອງ & ລົງທະບຽນ / RESORT BOOKING CONFIRMATION & REGISTRATION FORM'
-                  : T.formTitle}
+                  ? 'ໃບຢືນຢັນການຈອງຫ້ອງພັກ / RESORT BOOKING CONFIRMATION'
+                  : (formLang === 'en' ? 'RESORT BOOKING CONFIRMATION' : 'ໃບຢືນຢັນການຈອງຫ້ອງພັກ')}
               </h1>
             </div>
 
@@ -486,20 +476,31 @@ export default function GuestBookingConfirmationPage({
             <div className="reg-table">
               {/* Row 1: Title, Last Name, First Name */}
               <div className="reg-row reg-cols-3">
-                <div className="reg-cell">
-                  <span className="reg-label">{biLabel('titlePrefix')}</span>
-                  <div className="reg-cell-val">{bookingData?.guestTitle || '—'}</div>
-                </div>
-                <div className="reg-cell">
-                  <span className="reg-label">{biLabel('lastName')}</span>
-                  <div className="reg-cell-val" style={{ fontWeight: 600 }}>{bookingData?.guestLastName || '—'}</div>
-                </div>
-                <div className="reg-cell">
-                  <span className="reg-label">{biLabel('firstName')}</span>
-                  <div className="reg-cell-val" style={{ fontWeight: 700 }}>
-                    {bookingData?.guestFirstName || bookingData?.guestName || '—'}
+                {Boolean(bookingData?.guestTitle || bookingData?.guestLastName) ? (
+                  <>
+                    <div className="reg-cell">
+                      <span className="reg-label">{biLabel('titlePrefix')}</span>
+                      <div className="reg-cell-val">{bookingData?.guestTitle || '—'}</div>
+                    </div>
+                    <div className="reg-cell">
+                      <span className="reg-label">{biLabel('lastName')}</span>
+                      <div className="reg-cell-val" style={{ fontWeight: 600 }}>{bookingData?.guestLastName || '—'}</div>
+                    </div>
+                    <div className="reg-cell">
+                      <span className="reg-label">{biLabel('firstName')}</span>
+                      <div className="reg-cell-val" style={{ fontWeight: 700 }}>
+                        {bookingData?.guestFirstName || bookingData?.guestName || '—'}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="reg-cell" style={{ gridColumn: 'span 3' }}>
+                    <span className="reg-label">{formLang === 'bi' ? 'ຊື່ລູກຄ້າ / Guest Name' : (formLang === 'en' ? 'Guest Name' : 'ຊື່ລູກຄ້າ')}</span>
+                    <div className="reg-cell-val" style={{ fontWeight: 700, fontSize: '0.95rem', color: '#166534' }}>
+                      {bookingData?.guestName || bookingData?.guestFirstName || '—'}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {/* Row 2: Booking No, Room No, Room Type */}
@@ -726,30 +727,23 @@ export default function GuestBookingConfirmationPage({
 
             <div className="reg-signatures-grid" style={{ marginTop: 'auto', paddingTop: '18px' }}>
               {/* Guest Signature Box (Interactive for mobile guest!) */}
+              {/* Guest Signature Box */}
               <div
                 className="reg-signature-box"
-                onClick={() => setShowSigPad(true)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && setShowSigPad(true)}
                 style={{
-                  cursor: 'pointer',
-                  border: signatureDataUrl ? '1.5px solid #86efac' : '2px dashed #f97316',
-                  background: signatureDataUrl ? '#f0fdf4' : '#fff7ed',
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
                 }}
               >
-                <div className="reg-sig-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div className="reg-sig-title">
                   <span>{biLabel('guestSigLabel')}</span>
-                  <span style={{ fontSize: '0.72rem', color: signatureDataUrl ? '#166534' : '#ea580c', fontWeight: 700 }}>
-                    {signatureDataUrl ? '✅ ແຕະເພື່ອແກ້ໄຂ' : '👉 ແຕະເພື່ອເຊັນຊື່'}
-                  </span>
                 </div>
-                <div className="reg-sig-area" style={{ height: '96px' }}>
+                <div className="reg-sig-area" style={{ height: '84px' }}>
                   {signatureDataUrl ? (
-                    <img src={signatureDataUrl} alt="Guest signature" className="reg-sig-img" style={{ maxHeight: '88px' }} />
+                    <img src={signatureDataUrl} alt="Guest signature" className="reg-sig-img" style={{ maxHeight: '76px' }} />
                   ) : (
-                    <span className="reg-sig-placeholder no-print" style={{ color: '#ea580c', fontWeight: 600 }}>
-                      {T.notSignedYet}
+                    <span style={{ color: '#94a3b8', fontSize: '0.8rem', fontStyle: 'italic' }}>
+                      (ລາຍເຊັນລູກຄ້າ / Signature)
                     </span>
                   )}
                 </div>
@@ -766,7 +760,7 @@ export default function GuestBookingConfirmationPage({
               {/* Staff Signature Box */}
               <div className="reg-signature-box reg-signature-staff">
                 <div className="reg-sig-title">{biLabel('staffSigLabel')}</div>
-                <div className="reg-sig-area" style={{ height: '96px' }}>
+                <div className="reg-sig-area" style={{ height: '84px' }}>
                   <span className="reg-staff-stamp">
                     {bookingData?.bookedByStaff || 'Receptionist'}
                   </span>
@@ -779,69 +773,183 @@ export default function GuestBookingConfirmationPage({
             </div>
 
             <div className="reg-a4-footer">
-              <span>{hotelInfo?.name || 'ຣີສອດຕາດຟານ'} · ໃບທີ 2 / 2 (ຂໍ້ກຳນົດ & ລາຍເຊັນ)</span>
+              <span>{hotelInfo?.name || 'ຣີສອດຕາດຟານ'} · ຂໍ້ກຳນົດ & ເງື່ອນໄຂ</span>
               <span>ຂອບໃຈທີ່ໃຊ້ບໍລິການ / Thank you for staying with us</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Floating Orange Signature Button on Mobile (Always accessible) */}
-      <button
-        type="button"
-        className="reg-fab-signature no-print"
-        onClick={() => setShowSigPad(true)}
-      >
-        <span>✍️</span>
-        <span>{signatureDataUrl ? T.btnEditSignature : T.btnSignature}</span>
-      </button>
-
-      {/* Sticky Bottom Bar on Mobile */}
+      {/* Sticky Bottom Bar on Mobile — ONLY Download Button */}
       <div
         className="reg-bottom-bar no-print"
         style={{
-          boxShadow: '0 -4px 15px rgba(0,0,0,0.1)',
-          background: '#fff',
+          boxShadow: '0 -4px 20px rgba(0,0,0,0.12)',
+          background: '#ffffff',
           borderTop: '1px solid #cbd5e1',
+          padding: '12px 16px',
+          pointerEvents: 'auto',
+          zIndex: 9999,
         }}
       >
-        <div className="reg-bottom-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => window.print()}
-            title="ດາວໂຫຼດໃບຢືນຢັນເກັບໄວ້ໃນໂທລະສັບ"
-          >
-            📥 Save PDF / ພິມ
-          </button>
-
+        <div style={{ maxWidth: '440px', width: '100%', margin: '0 auto', pointerEvents: 'auto' }}>
           <button
             type="button"
             className="btn btn-primary"
-            style={{ fontWeight: 800, background: '#1b4332', border: 'none' }}
-            onClick={() => {
-              if (hotelInfo?.phone) {
-                window.location.href = `tel:${hotelInfo.phone}`;
-              } else {
-                window.location.href = 'tel:+8562098663366';
-              }
+            onClick={handleDownloadVoucher}
+            disabled={downloading}
+            title="ດາວໂຫຼດໃບຈອງເກັບໄວ້ໃນໂທລະສັບ"
+            style={{
+              width: '100%',
+              padding: '14px 20px',
+              fontSize: '1.02rem',
+              fontWeight: 800,
+              background: 'linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%)',
+              border: 'none',
+              borderRadius: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+              boxShadow: '0 4px 15px rgba(27,67,50,0.3)',
+              cursor: 'pointer',
+              color: '#ffffff',
+              pointerEvents: 'auto',
             }}
           >
-            📞 ໂທຣີສອດ
+            <span style={{ fontSize: '1.25rem' }}>📥</span>
+            <span>{downloading ? '⏳ ກຳລັງສ້າງໃບຈອງ...' : 'ດາວໂຫຼດໃບຈອງ (Download Voucher)'}</span>
           </button>
-
-          {onGoHome && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              style={{ border: '1px solid #cbd5e1', color: '#334155', fontWeight: 600 }}
-              onClick={onGoHome}
-            >
-              🏠 ໜ້າຫຼັກຣີສອດ
-            </button>
-          )}
         </div>
       </div>
+
+      {/* Voucher Image Modal for Instant Mobile Saving & Viewing */}
+      {voucherImageUrl && (
+        <div
+          className="no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.85)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 99999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={(e) => e.target === e.currentTarget && setVoucherImageUrl(null)}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '20px',
+              maxWidth: '460px',
+              width: '100%',
+              maxHeight: '94vh',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.4)',
+              padding: '20px',
+              textAlign: 'center',
+              boxSizing: 'border-box',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ fontSize: '1.08rem', fontWeight: 800, color: '#1b4332', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span>✅</span>
+                <span>ໃບຢືນຢັນການຈອງຂອງທ່ານ</span>
+              </div>
+              <button
+                type="button"
+                style={{
+                  background: '#f1f5f9',
+                  border: 'none',
+                  borderRadius: '50%',
+                  width: '34px',
+                  height: '34px',
+                  cursor: 'pointer',
+                  fontSize: '1.1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#64748b',
+                  fontWeight: 700,
+                }}
+                onClick={() => setVoucherImageUrl(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ fontSize: '0.82rem', color: '#475569', marginBottom: '12px', lineHeight: 1.5, textAlign: 'left', background: '#f0fdf4', padding: '10px 12px', borderRadius: '10px', border: '1px solid #bbf7d0' }}>
+              📱 <strong>ຄຳແນະນຳສຳລັບໂທລະສັບ:</strong><br />
+              • ແຕະໃສ່ຮູບດ້ານລຸ່ມ <strong>ຄ້າງໄວ້ (Long-press)</strong> ແລ້ວເລືອກ <strong>"Save to Photos / ບັນທຶກໃສ່ຮູບພາບ"</strong><br />
+              • ຫຼື ກົດປຸ່ມ <strong>"ບັນທຶກຮູບໃບຈອງ"</strong> ດ້ານລຸ່ມນີ້:
+            </p>
+
+            <div style={{ border: '1.5px solid #cbd5e1', borderRadius: '14px', overflow: 'hidden', marginBottom: '16px', boxShadow: '0 4px 15px rgba(0,0,0,0.08)', background: '#f8fafc' }}>
+              <img
+                src={voucherImageUrl}
+                alt="Booking Confirmation Voucher"
+                style={{ width: '100%', height: 'auto', display: 'block' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <a
+                href={voucherImageUrl}
+                download={`tadfane-booking-${bookingData?.id || 'voucher'}.png`}
+                className="btn btn-primary"
+                style={{
+                  padding: '12px 20px',
+                  fontSize: '0.96rem',
+                  fontWeight: 800,
+                  background: '#1b4332',
+                  border: 'none',
+                  borderRadius: '12px',
+                  color: '#ffffff',
+                  textDecoration: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>💾</span>
+                <span>ບັນທຶກຮູບໃບຈອງ (Save Image)</span>
+              </a>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '10px 16px', fontSize: '0.88rem', borderRadius: '10px' }}
+                onClick={() => window.print()}
+              >
+                🖨️ ພິມເອກະສານ / PDF (AirPrint)
+              </button>
+
+              <button
+                type="button"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#64748b',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  padding: '8px',
+                  cursor: 'pointer',
+                }}
+                onClick={() => setVoucherImageUrl(null)}
+              >
+                ປິດໜ້າຕ່າງ (Close)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Signature Canvas Modal */}
       {showSigPad && (

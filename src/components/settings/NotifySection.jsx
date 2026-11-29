@@ -1,9 +1,39 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../../utils/api';
 import { useToast } from '../ToastProvider';
+import { useAuth } from '../../context/AuthContext';
+import { pushAudit } from '../../utils/syncEngine';
+import * as cloud from '../../services/cloud';
+
+// ການຕັ້ງຄ່າ Telegram: Cloud ເກັບໃນ Firestore (ອ່ານໄດ້ສະເພາະພະນັກງານ) / ທ້ອງຖິ່ນ ເກັບໃນ server
+function useNotifyApi(isFirebase) {
+  return {
+    load: async () => {
+      if (!isFirebase) return api('/api/admin/notify');
+      const tg = await cloud.getTelegramSettings();
+      return { enabled: !!tg.enabled, chatId: tg.chatId || '', hasToken: !!tg.botToken };
+    },
+    save: async (body) => {
+      if (!isFirebase) return api('/api/admin/notify', { method: 'PUT', body });
+      const res = await cloud.saveTelegramSettings(body);
+      pushAudit({ action: 'system.notify', details: `ຕັ້ງຄ່າແຈ້ງເຕືອນ Telegram (${res.enabled ? 'ເປີດ' : 'ປິດ'})` });
+      return res;
+    },
+    test: async (hotelName) => {
+      if (!isFirebase) return api('/api/admin/notify/test', { method: 'POST' });
+      const tg = await cloud.getTelegramSettings();
+      if (!tg.botToken || !tg.chatId) throw new Error('ກະລຸນາໃສ່ Bot Token ແລະ Chat ID ກ່ອນ');
+      const r = await cloud.sendTelegram(`✅ ທົດສອບແຈ້ງເຕືອນຈາກ ${hotelName || 'ຣີສອດ'} — ເຊື່ອມຕໍ່ສຳເລັດ!`, { force: true, settings: tg });
+      if (!r.ok) throw new Error(r.error || 'ກວດ Bot Token ແລະ Chat ID ອີກຄັ້ງ');
+      return { ok: true };
+    },
+  };
+}
 
 export default function NotifySection() {
   const { toast } = useToast();
+  const { isFirebase } = useAuth();
+  const notifyApi = useNotifyApi(isFirebase);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -18,7 +48,7 @@ export default function NotifySection() {
   const loadSettings = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api('/api/admin/notify');
+      const res = await notifyApi.load();
       setForm(prev => ({
         ...prev,
         enabled: !!res.enabled,
@@ -31,7 +61,8 @@ export default function NotifySection() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toast, isFirebase]);
 
   useEffect(() => {
     loadSettings();
@@ -48,10 +79,7 @@ export default function NotifySection() {
       if (form.botToken.trim()) {
         payload.botToken = form.botToken.trim();
       }
-      const res = await api('/api/admin/notify', {
-        method: 'PUT',
-        body: payload,
-      });
+      const res = await notifyApi.save(payload);
       setForm(prev => ({
         ...prev,
         enabled: res.enabled,
@@ -71,10 +99,7 @@ export default function NotifySection() {
     if (!window.confirm('ຕ້ອງການລຶບ Telegram Bot Token ອອກແທ້ບໍ່?')) return;
     setSaving(true);
     try {
-      const res = await api('/api/admin/notify', {
-        method: 'PUT',
-        body: { enabled: false, chatId: form.chatId, clearToken: true },
-      });
+      const res = await notifyApi.save({ enabled: false, chatId: form.chatId, clearToken: true });
       setForm(prev => ({
         ...prev,
         enabled: res.enabled,
@@ -92,7 +117,7 @@ export default function NotifySection() {
   const handleTest = async () => {
     setTesting(true);
     try {
-      await api('/api/admin/notify/test', { method: 'POST' });
+      await notifyApi.test();
       toast('✅ ສົ່ງຂໍ້ຄວາມທົດສອບເຂົ້າ Telegram ສຳເລັດແລ້ວ! ກວດເບິ່ງໃນ Telegram ຂອງທ່ານ', 'success');
     } catch (err) {
       toast(`❌ ສົ່ງທົດສອບບໍ່ສຳເລັດ: ${err.message}`, 'error');
@@ -228,6 +253,13 @@ export default function NotifySection() {
           <div style={{ marginTop: '16px', padding: '10px 14px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 'var(--radius)', fontSize: '0.8rem', color: '#065f46' }}>
             💡 <strong>ແຈ້ງເຕືອນໃນແອັບ:</strong> ເມື່ອພະນັກງານເປີດແອັບຣີສອດຢູ່ ລະບົບຈະມີສຽງ Chime ແລະ ໜ້າຕ່າງ Popup ແຈ້ງເຕືອນທັນທີທີ່ມີການຈອງອອນລາຍໂດຍອັດຕະໂນມັດ.
           </div>
+          {isFirebase && (
+            <div style={{ marginTop: '10px', padding: '10px 14px', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 'var(--radius)', fontSize: '0.8rem', color: '#92400e' }}>
+              ☁️ <strong>ໃນລະບົບ Cloud:</strong> ຂໍ້ຄວາມ Telegram ຖືກສົ່ງຈາກເຄື່ອງຂອງເຈົ້າຂອງ ຫຼື ພະນັກງານຕ້ອນຮັບ ທີ່ເປີດແອັບຄ້າງໄວ້.
+              ຖ້າບໍ່ມີໃຜເປີດແອັບ ລະບົບຈະສົ່ງທັນທີທີ່ມີຄົນເປີດແອັບຄັ້ງຕໍ່ໄປ (ສົ່ງພຽງເທື່ອດຽວ ເຖິງຈະເປີດຫຼາຍເຄື່ອງ).
+              ແນະນຳ: ເປີດແອັບຄ້າງໄວ້ໃນຄອມ ຫຼື ແທັບເລັດທີ່ເຄົາເຕີ.
+            </div>
+          )}
         </div>
       </div>
     </div>

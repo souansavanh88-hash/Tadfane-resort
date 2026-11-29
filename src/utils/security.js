@@ -31,7 +31,7 @@ export async function createPasswordRecord(password) {
 }
 
 export async function verifyPassword(password, user) {
-  if (!user?.passwordHash || !user?.passwordSalt) return false;
+  if (!user?.passwordHash || !user?.passwordSalt || !password) return false;
   const hash = await hashPassword(password, user.passwordSalt);
   // constant-time-ish compare
   if (hash.length !== user.passwordHash.length) return false;

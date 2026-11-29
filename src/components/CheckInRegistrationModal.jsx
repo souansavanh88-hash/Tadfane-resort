@@ -11,6 +11,10 @@ import PrintReceipt from './PrintReceipt';
 import ShareBookingModal from './ShareBookingModal';
 
 const ROOM_TYPES_LABEL = {
+  single: { lo: 'Single', en: 'Single Room', th: 'ห้อง Single', vi: 'Phòng Single' },
+  double: { lo: 'Double', en: 'Double Room', th: 'ห้อง Double', vi: 'Phòng Double' },
+  twin: { lo: 'Twin', en: 'Twin Room', th: 'ห้อง Twin', vi: 'Phòng Twin' },
+  triple: { lo: 'Triple', en: 'Triple Room', th: 'ห้อง Triple', vi: 'Phòng Triple' },
   standard: { lo: 'Standard', en: 'Standard Room', th: 'ห้อง Standard', vi: 'Phòng Standard' },
   superior: { lo: 'Superior', en: 'Superior Room', th: 'ห้อง Superior', vi: 'Phòng Superior' },
   deluxe: { lo: 'Deluxe', en: 'Deluxe Room', th: 'ห้อง Deluxe', vi: 'Phòng Deluxe' },

@@ -5,13 +5,127 @@ import { useState, useRef, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/ToastProvider';
-import { ROOM_TYPES, AMENITIES_LIST, formatCurrency, formatDateTime, todayStr } from '../data/initialData';
+import { ROOM_TYPES, ROOM_TYPE_DESCRIPTIONS, AMENITIES_LIST, formatCurrency, formatDateTime, todayStr } from '../data/initialData';
+import { TRANSLATIONS } from '../data/translations';
 import { getAuditLog, AUDIT_EVENT, AUDIT_ACTION_LABELS } from '../utils/audit';
 import { exportToCsv } from '../utils/exportCsv';
 import { validatePasswordStrength } from '../utils/security';
+import { compressImageFile, estimateDocBytes, formatKB, MAX_DOC_BYTES, HIRES_IMAGE_CHARS, HIRES_MAX_DIM } from '../utils/image';
+import { canStoreHighRes, storeImages, isDataUrl, StoredImage } from '../services/imageStore';
+import { writeErrorMessage } from '../utils/syncEngine';
+
+/** ຈັດການອັບໂຫຼດຮູບ + ບັນທຶກ ສຳລັບຟອມທີ່ມີຮູບ (ຫ້ອງ / ກິດຈະກຳ) */
+function useImageForm(initial, onSave) {
+  const [form, setForm] = useState(initial);
+  const [busy, setBusy] = useState('');   // '' | 'upload' | 'save'
+  const [error, setError] = useState('');
+
+  // Cloud: ຮູບແຕ່ລະຮູບຖືກເກັບແຍກເອກະສານ → ບໍ່ນັບເຂົ້າຂະໜາດເອກະສານຫຼັກ
+  const hiRes = canStoreHighRes();
+  const docBytes = hiRes
+    ? estimateDocBytes({ ...form, images: (form.images || []).map(() => 'fsimg:img_xxxxxxxx_xxxxxxxx') })
+    : estimateDocBytes(form);
+  const tooBig = docBytes > MAX_DOC_BYTES;
+
+  const addImages = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setBusy('upload');
+    setError('');
+    const failed = [];
+    for (const file of files) {
+      try {
+        const url = hiRes
+          ? await compressImageFile(file, { maxDim: HIRES_MAX_DIM, maxChars: HIRES_IMAGE_CHARS })
+          : await compressImageFile(file);
+        setForm(p => ({ ...p, images: [...(p.images || []), url] }));
+      } catch (e) {
+        failed.push(e.message);
+      }
+    }
+    if (failed.length) setError(failed.join(' • '));
+    setBusy('');
+  };
+
+  const removeImage = (idx) => setForm(p => ({ ...p, images: (p.images || []).filter((_, i) => i !== idx) }));
+
+  const save = async () => {
+    if (busy) return;
+    if (tooBig) {
+      setError(`ຮູບລວມໃຫຍ່ເກີນໄປ (${formatKB(docBytes)} / ສູງສຸດ ${formatKB(MAX_DOC_BYTES)}) — ກະລຸນາລຶບຮູບອອກບາງຮູບ`);
+      return;
+    }
+    setBusy('save');
+    setError('');
+    try {
+      let data = form;
+      if (hiRes && (form.images || []).some(isDataUrl)) {
+        const images = await storeImages(form.images);
+        data = { ...form, images };
+        setForm(data);
+      }
+      await onSave(data);
+    } catch (e) {
+      setError(e?.code ? writeErrorMessage(e) : (e?.message || 'ບັນທຶກບໍ່ສຳເລັດ'));
+      setBusy('');
+    }
+  };
+
+  return { form, setForm, busy, error, docBytes, tooBig, addImages, removeImage, save };
+}
+
+function ImageUploadField({ label, images, busy, docBytes, tooBig, onAdd, onRemove }) {
+  const fileInputRef = useRef();
+  const pct = Math.min(100, Math.round((docBytes / MAX_DOC_BYTES) * 100));
+  return (
+    <div className="form-group">
+      <label className="form-label">{label}</label>
+      <button className="btn btn-ghost btn-sm" type="button" disabled={!!busy} onClick={() => fileInputRef.current?.click()}>
+        {busy === 'upload' ? '⏳ ກຳລັງບີບອັດຮູບ...' : '📷 ເພີ່ມຮູບ'}
+      </button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/*"
+        multiple
+        onChange={e => { onAdd(e.target.files); e.target.value = ''; }}
+        style={{ display: 'none' }}
+      />
+      {images && images.length > 0 && (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+          {images.map((img, i) => (
+            <div key={i} style={{ position: 'relative' }}>
+              <StoredImage src={img} alt="" style={{ width: '80px', height: '60px', objectFit: 'cover', borderRadius: '8px' }} />
+              <button
+                type="button"
+                onClick={() => onRemove(i)}
+                style={{
+                  position: 'absolute', top: '-6px', right: '-6px',
+                  background: 'var(--error)', color: 'white', border: 'none',
+                  borderRadius: '50%', width: '18px', height: '18px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  cursor: 'pointer', fontSize: '10px'
+                }}
+              >✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: '8px' }}>
+        <div style={{ height: '6px', background: 'var(--border)', borderRadius: '3px', overflow: 'hidden' }}>
+          <div style={{ width: `${pct}%`, height: '100%', background: tooBig ? 'var(--error)' : pct > 80 ? 'var(--warning)' : 'var(--success)' }} />
+        </div>
+        <div style={{ fontSize: '0.72rem', color: tooBig ? 'var(--error)' : 'var(--text-muted)', marginTop: '3px' }}>
+          ພື້ນທີ່ໃຊ້: {formatKB(docBytes)} / {formatKB(MAX_DOC_BYTES)} ({images?.length || 0} ຮູບ)
+          {tooBig && ' — ໃຫຍ່ເກີນ ກະລຸນາລຶບຮູບອອກ'}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function SettingsPage() {
-  const { rooms, updateRoom, addRoom, deleteRoom, hotelInfo, setHotelInfo, guestActivities, updateActivity } = useHotel();
+  const { rooms, deleteRoom, hotelInfo, setHotelInfo, guestActivities, saveRoomNow, saveActivityNow } = useHotel();
   const { users, addUser, updateUser, deleteUser, currentUser } = useAuth();
   const { toast } = useToast();
   const [tab, setTab] = useState('hotel');
@@ -101,31 +215,37 @@ export default function SettingsPage() {
           </div>
           <div style={{ background: 'var(--bg-elevated)', padding: '16px', borderRadius: 'var(--radius)', border: '1px solid var(--border)', marginBottom: '16px', marginTop: '16px' }}>
             <div style={{ fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '12px', color: 'var(--primary-light)' }}>
-              🌊 ປະຫວັດຄວາມເປັນມາຂອງຣີສອດ (ແຍກແຕ່ລະພາສາ)
+              🌊 ປະຫວັດຄວາມເປັນມາຂອງຣີສອດ (ແຍກແຕ່ລະພາສາ: ລາວ / ໄທ / ອັງກິດ / ຫວຽດນາມ / ເກົາຫຼີ)
             </div>
             <div className="form-group">
               <label className="form-label" style={{ fontSize: '0.8rem' }}>🇱🇦 ພາສາລາວ</label>
-              <textarea className="form-textarea" rows={3} value={hotelForm.customHistoryLo || ''}
-                onChange={e => setHotelForm(p => ({ ...p, customHistoryLo: e.target.value }))}
+              <textarea className="form-textarea" rows={5} value={hotelForm.storyLo ?? TRANSLATIONS.lo.historyContent}
+                onChange={e => setHotelForm(p => ({ ...p, storyLo: e.target.value }))}
                 placeholder="ປ້ອນປະຫວັດຄວາມເປັນມາເປັນພາສາລາວ..." />
             </div>
             <div className="form-group">
               <label className="form-label" style={{ fontSize: '0.8rem' }}>🇹🇭 ภาษาไทย</label>
-              <textarea className="form-textarea" rows={3} value={hotelForm.customHistoryTh || ''}
-                onChange={e => setHotelForm(p => ({ ...p, customHistoryTh: e.target.value }))}
+              <textarea className="form-textarea" rows={5} value={hotelForm.storyTh ?? TRANSLATIONS.th.historyContent}
+                onChange={e => setHotelForm(p => ({ ...p, storyTh: e.target.value }))}
                 placeholder="ป้อนประวัติความเป็นมาเป็นภาษาไทย..." />
             </div>
             <div className="form-group">
               <label className="form-label" style={{ fontSize: '0.8rem' }}>🇺🇸 English</label>
-              <textarea className="form-textarea" rows={3} value={hotelForm.customHistoryEn || ''}
-                onChange={e => setHotelForm(p => ({ ...p, customHistoryEn: e.target.value }))}
+              <textarea className="form-textarea" rows={5} value={hotelForm.storyEn ?? TRANSLATIONS.en.historyContent}
+                onChange={e => setHotelForm(p => ({ ...p, storyEn: e.target.value }))}
                 placeholder="Enter resort history in English..." />
             </div>
             <div className="form-group">
               <label className="form-label" style={{ fontSize: '0.8rem' }}>🇻🇳 Tiếng Việt</label>
-              <textarea className="form-textarea" rows={3} value={hotelForm.customHistoryVi || ''}
-                onChange={e => setHotelForm(p => ({ ...p, customHistoryVi: e.target.value }))}
+              <textarea className="form-textarea" rows={5} value={hotelForm.storyVi ?? TRANSLATIONS.vi.historyContent}
+                onChange={e => setHotelForm(p => ({ ...p, storyVi: e.target.value }))}
                 placeholder="Nhập lịch sử khu nghỉ dưỡng bằng tiếng Việt..." />
+            </div>
+            <div className="form-group">
+              <label className="form-label" style={{ fontSize: '0.8rem' }}>🇰🇷 한국어</label>
+              <textarea className="form-textarea" rows={5} value={hotelForm.storyKo ?? TRANSLATIONS.ko.historyContent}
+                onChange={e => setHotelForm(p => ({ ...p, storyKo: e.target.value }))}
+                placeholder="한국어로 리조트 소개 및 역사를 입력하세요..." />
             </div>
           </div>
           <button className="btn btn-primary" onClick={() => {
@@ -245,7 +365,7 @@ export default function SettingsPage() {
                       {act.images && act.images.length > 0 ? (
                         <div style={{ display: 'flex', gap: '4px' }}>
                           {act.images.map((img, i) => (
-                            <img key={i} src={img} style={{ width: '40px', height: '30px', objectFit: 'cover', borderRadius: '4px' }} />
+                            <StoredImage key={i} src={img} style={{ width: '40px', height: '30px', objectFit: 'cover', borderRadius: '4px' }} />
                           ))}
                         </div>
                       ) : (
@@ -343,9 +463,9 @@ export default function SettingsPage() {
       {editRoom && (
         <RoomEditModal
           room={editRoom}
-          onSave={(data) => {
-            updateRoom(editRoom.id, data);
-            toast('ອັບເດດຫ້ອງສຳເລັດ! ✅', 'success');
+          onSave={async (data) => {
+            const res = await saveRoomNow(editRoom.id, data);
+            toast(res === 'queued' ? '⏳ ບັນທຶກໄວ້ໃນເຄື່ອງແລ້ວ — ຈະສົ່ງຂຶ້ນ Cloud ເມື່ອມີເນັດ' : 'ອັບເດດຫ້ອງສຳເລັດ! ✅', res === 'queued' ? 'warning' : 'success');
             setEditRoom(null);
           }}
           onClose={() => setEditRoom(null)}
@@ -355,11 +475,14 @@ export default function SettingsPage() {
       {/* Add Room Modal */}
       {showAddRoom && (
         <RoomEditModal
-          room={{ number: '', floor: 1, type: 'standard', price: 150000, size: '28 ຕ.ມ', capacity: 2, description: '', amenities: {}, status: 'available' }}
+          room={{ number: '', floor: 1, type: 'single', price: 150000, size: '28 ຕ.ມ', capacity: 2, description: '', amenities: {}, status: 'available' }}
           isNew
-          onSave={(data) => {
-            addRoom(data);
-            toast('ເພີ່ມຫ້ອງໃໝ່ສຳເລັດ! ✅', 'success');
+          onSave={async (data) => {
+            const num = String(data.number || '').trim();
+            if (!num) throw new Error('ກະລຸນາໃສ່ໝາຍເລກຫ້ອງ');
+            if (rooms.some(r => r.id === num)) throw new Error(`ຫ້ອງ ${num} ມີໃນລະບົບແລ້ວ`);
+            const res = await saveRoomNow(num, { ...data, number: num }, { isNew: true });
+            toast(res === 'queued' ? '⏳ ບັນທຶກໄວ້ໃນເຄື່ອງແລ້ວ — ຈະສົ່ງຂຶ້ນ Cloud ເມື່ອມີເນັດ' : 'ເພີ່ມຫ້ອງໃໝ່ສຳເລັດ! ✅', res === 'queued' ? 'warning' : 'success');
             setShowAddRoom(false);
           }}
           onClose={() => setShowAddRoom(false)}
@@ -394,9 +517,9 @@ export default function SettingsPage() {
       {editActivity && (
         <ActivityEditModal
           activity={editActivity}
-          onSave={(data) => {
-            updateActivity(editActivity.id, data);
-            toast('ອັບເດດກິດຈະກຳສຳເລັດ! ✅', 'success');
+          onSave={async (data) => {
+            const res = await saveActivityNow(editActivity.id, data);
+            toast(res === 'queued' ? '⏳ ບັນທຶກໄວ້ໃນເຄື່ອງແລ້ວ — ຈະສົ່ງຂຶ້ນ Cloud ເມື່ອມີເນັດ' : 'ອັບເດດກິດຈະກຳສຳເລັດ! ✅', res === 'queued' ? 'warning' : 'success');
             setEditActivity(null);
           }}
           onClose={() => setEditActivity(null)}
@@ -407,52 +530,13 @@ export default function SettingsPage() {
 }
 
 function RoomEditModal({ room, isNew, onSave, onClose }) {
-  const [form, setForm] = useState({ ...room });
-  const fileInputRef = useRef();
+  const { form, setForm, busy, error, docBytes, tooBig, addImages, removeImage, save } = useImageForm({ ...room }, onSave);
 
   const set = (f, v) => setForm(p => ({ ...p, [f]: v }));
   const setAmenity = (k, v) => setForm(p => ({ ...p, amenities: { ...p.amenities, [k]: v } }));
 
-  const handleImageUpload = (e) => {
-    const files = Array.from(e.target.files);
-    files.forEach(file => {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-          // Max size bounds (e.g. 800px)
-          const MAX_WIDTH = 800;
-          const MAX_HEIGHT = 600;
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          // Compress quality to 0.7 JPEG
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.7);
-          setForm(p => ({ ...p, images: [...(p.images || []), compressedDataUrl] }));
-        };
-        img.src = ev.target.result;
-      };
-      reader.readAsDataURL(file);
-    });
-  };
-
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal modal-lg">
         <div className="modal-header">
           <span className="modal-title">{isNew ? '➕ ເພີ່ມຫ້ອງໃໝ່' : `✏️ ແກ້ໄຂ ຫ້ອງ ${room.number}`}</span>
@@ -473,7 +557,10 @@ function RoomEditModal({ room, isNew, onSave, onClose }) {
             <div className="form-group">
               <label className="form-label">ປະເພດ</label>
               <select className="form-select" value={form.type} onChange={e => set('type', e.target.value)}>
-                {Object.entries(ROOM_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                {!Object.keys(ROOM_TYPES).includes(form.type) && form.type && (
+                  <option value={form.type}>{ROOM_TYPES[form.type] || form.type} (ປະເພດເກົ່າ)</option>
+                )}
+                {Object.keys(ROOM_TYPES).map(k => <option key={k} value={k}>{ROOM_TYPE_DESCRIPTIONS[k] || ROOM_TYPES[k]}</option>)}
               </select>
             </div>
             <div className="form-group">
@@ -515,37 +602,22 @@ function RoomEditModal({ room, isNew, onSave, onClose }) {
           </div>
 
           {/* Images */}
-          <div className="form-group">
-            <label className="form-label">ຮູບຫ້ອງ</label>
-            <button className="btn btn-ghost btn-sm" type="button" onClick={() => fileInputRef.current?.click()}>
-              📷 ເພີ່ມຮູບ
-            </button>
-            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: 'none' }} />
-            {form.images && form.images.length > 0 && (
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
-                {form.images.map((img, i) => (
-                  <div key={i} style={{ position: 'relative' }}>
-                    <img src={img} style={{ width: '80px', height: '60px', objectFit: 'cover', borderRadius: '8px' }} />
-                    <button
-                      type="button"
-                      onClick={() => set('images', form.images.filter((_, idx) => idx !== i))}
-                      style={{
-                        position: 'absolute', top: '-6px', right: '-6px',
-                        background: 'var(--error)', color: 'white', border: 'none',
-                        borderRadius: '50%', width: '18px', height: '18px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        cursor: 'pointer', fontSize: '10px'
-                      }}
-                    >✕</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <ImageUploadField
+            label="ຮູບຫ້ອງ"
+            images={form.images}
+            busy={busy}
+            docBytes={docBytes}
+            tooBig={tooBig}
+            onAdd={addImages}
+            onRemove={removeImage}
+          />
+          {error && <div className="alert alert-error" style={{ marginTop: '8px' }}>❌ {error}</div>}
         </div>
         <div className="modal-footer">
-          <button className="btn btn-ghost" onClick={onClose}>ຍົກເລີກ</button>
-          <button className="btn btn-primary" onClick={() => onSave(form)}>💾 ບັນທຶກ</button>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy === 'save'}>ຍົກເລີກ</button>
+          <button className="btn btn-primary" onClick={save} disabled={!!busy || tooBig}>
+            {busy === 'save' ? '⏳ ກຳລັງບັນທຶກ...' : busy === 'upload' ? '⏳ ລໍຖ້າຮູບ...' : '💾 ບັນທຶກ'}
+          </button>
         </div>
       </div>
     </div>
@@ -553,7 +625,7 @@ function RoomEditModal({ room, isNew, onSave, onClose }) {
 }
 
 function UserEditModal({ user, isNew, onSave, onClose }) {
-  const { usernameExists } = useAuth();
+  const { usernameExists, isFirebase } = useAuth();
   const [form, setForm] = useState({ ...user });
   const [error, setError] = useState('');
   const set = (f, v) => {
@@ -600,6 +672,7 @@ function UserEditModal({ user, isNew, onSave, onClose }) {
             <input className="form-input" type="password" value={form.password || ''} onChange={e => set('password', e.target.value)} placeholder={isNew ? 'ຢ່າງໜ້ອຍ 8 ຕົວ (ອັກສອນ + ຕົວເລກ)' : '••••••••'} />
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>
               ລະຫັດຜ່ານຕ້ອງມີຢ່າງໜ້ອຍ 8 ຕົວອັກສອນ ແລະ ປະກອບມີທັງຕົວອັກສອນ + ຕົວເລກ
+              {isNew && isFirebase && <><br />ພະນັກງານຈະຖືກໃຫ້ຕັ້ງລະຫັດໃໝ່ຂອງຕົນເອງ ຕອນເຂົ້າລະບົບຄັ້ງທຳອິດ</>}
             </div>
           </div>
           <div className="form-group">
@@ -766,51 +839,12 @@ function AuditLogSection() {
 }
 
 function ActivityEditModal({ activity, onSave, onClose }) {
-  const [form, setForm] = useState({ ...activity });
-  const fileInputRef = useRef();
+  const { form, setForm, busy, error, docBytes, tooBig, addImages, removeImage, save } = useImageForm({ ...activity }, onSave);
 
   const set = (f, v) => setForm(p => ({ ...p, [f]: v }));
 
-  const handleImageUpload = (e) => {
-    const files = Array.from(e.target.files);
-    files.forEach(file => {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-          // Max size bounds (e.g. 800px)
-          const MAX_WIDTH = 800;
-          const MAX_HEIGHT = 600;
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          // Compress quality to 0.7 JPEG
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.7);
-          setForm(p => ({ ...p, images: [...(p.images || []), compressedDataUrl] }));
-        };
-        img.src = ev.target.result;
-      };
-      reader.readAsDataURL(file);
-    });
-  };
-
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal">
         <div className="modal-header">
           <span className="modal-title">✏️ ແກ້ໄຂກິດຈະກຳ: {activity.label}</span>
@@ -894,39 +928,35 @@ function ActivityEditModal({ activity, onSave, onClose }) {
                 placeholder="Nhập mô tả bằng tiếng Việt..."
               />
             </div>
+
+            <div className="form-group">
+              <label className="form-label" style={{ fontSize: '0.8rem' }}>🇰🇷 한국어</label>
+              <textarea
+                className="form-textarea"
+                rows={3}
+                value={form.customDescriptionKo || ''}
+                onChange={e => set('customDescriptionKo', e.target.value)}
+                placeholder="한국어로 설명을 입력하세요..."
+              />
+            </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">ຮູບພາບປະກອບບັນຍາກາດ</label>
-            <button className="btn btn-ghost btn-sm" type="button" onClick={() => fileInputRef.current?.click()}>
-              📷 ອັບໂຫຼດຮູບພາບ
-            </button>
-            <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleImageUpload} style={{ display: 'none' }} />
-            {form.images && form.images.length > 0 && (
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
-                {form.images.map((img, i) => (
-                  <div key={i} style={{ position: 'relative' }}>
-                    <img src={img} style={{ width: '80px', height: '60px', objectFit: 'cover', borderRadius: '8px' }} />
-                    <button
-                      type="button"
-                      onClick={() => set('images', form.images.filter((_, idx) => idx !== i))}
-                      style={{
-                        position: 'absolute', top: '-6px', right: '-6px',
-                        background: 'var(--error)', color: 'white', border: 'none',
-                        borderRadius: '50%', width: '18px', height: '18px',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        cursor: 'pointer', fontSize: '10px'
-                      }}
-                    >✕</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <ImageUploadField
+            label="ຮູບພາບປະກອບບັນຍາກາດ"
+            images={form.images}
+            busy={busy}
+            docBytes={docBytes}
+            tooBig={tooBig}
+            onAdd={addImages}
+            onRemove={removeImage}
+          />
+          {error && <div className="alert alert-error" style={{ marginTop: '8px' }}>❌ {error}</div>}
         </div>
         <div className="modal-footer">
-          <button className="btn btn-ghost" onClick={onClose}>ຍົກເລີກ</button>
-          <button className="btn btn-primary" onClick={() => onSave(form)}>💾 ບັນທຶກ</button>
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy === 'save'}>ຍົກເລີກ</button>
+          <button className="btn btn-primary" onClick={save} disabled={!!busy || tooBig}>
+            {busy === 'save' ? '⏳ ກຳລັງບັນທຶກ...' : busy === 'upload' ? '⏳ ລໍຖ້າຮູບ...' : '💾 ບັນທຶກ'}
+          </button>
         </div>
       </div>
     </div>

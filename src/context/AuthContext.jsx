@@ -1,15 +1,10 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, getToken, setToken, setServerLanIps, UNAUTHORIZED_EVENT } from '../utils/api';
-import { flush, clearOutbox, getStatus, setFirebaseMode as setEngineFirebaseMode } from '../utils/syncEngine';
 import {
-  checkFirebaseSetup,
-  firebaseLogin,
-  firebaseSetupOwner,
-  getFirebaseSession,
-  setFirebaseSession,
-} from '../services/firebaseAuth';
-import { collection, getDocs, doc, setDoc, deleteDoc, updateDoc } from 'firebase/firestore';
-import { db } from '../config/firebase';
+  flush, clearOutbox, getStatus, pushAudit,
+  setFirebaseMode as setEngineFirebaseMode, setActor,
+} from '../utils/syncEngine';
+import * as cloud from '../services/cloud';
 
 const AuthContext = createContext(null);
 
@@ -31,23 +26,46 @@ export function getLegacySummary() {
   };
 }
 
+/** ເປີດຈາກເຄື່ອງ server ທ້ອງຖິ່ນ (npm start) ຫຼື ຈາກ Cloud (Firebase Hosting) */
+const looksLocal = () => typeof window !== 'undefined' && (
+  window.location.hostname === 'localhost'
+  || window.location.hostname === '127.0.0.1'
+  || window.location.port === '8080'
+  || /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\./.test(window.location.hostname)
+);
+
+const withTimeout = (p, ms) => Promise.race([
+  p,
+  new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+]);
+
 export function AuthProvider({ children }) {
   const [ready, setReady] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [serverError, setServerError] = useState('');
-  const [currentUser, setCurrentUser] = useState(null);
+  const [currentUser, setCurrentUserState] = useState(null);
   const [users, setUsers] = useState([]);
   const [isFirebase, setIsFirebase] = useState(false);
+  const authUnsub = useRef(null);
 
-  // ---------- ເລີ່ມຕົ້ນ: ກວດ server ຫຼື Firebase Firestore ----------
+  // ເກັບຜູ້ໃຊ້ປັດຈຸບັນ + ແຈ້ງ sync engine (ໃຊ້ບັນທຶກ audit ແລະ ກຳນົດສິດໃນ Cloud)
+  const setCurrentUser = useCallback((u) => {
+    if (typeof u === 'function') {
+      setCurrentUserState(prev => {
+        const next = u(prev);
+        setActor(next);
+        return next;
+      });
+    } else {
+      setActor(u);
+      setCurrentUserState(u);
+    }
+  }, []);
+
+  // ---------- ເລີ່ມຕົ້ນ: ກວດ server ທ້ອງຖິ່ນ ຫຼື Cloud ----------
   const init = useCallback(async () => {
     setServerError('');
-    const isLocal = typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' ||
-       window.location.hostname === '127.0.0.1' ||
-       window.location.port === '8080');
-
-    if (isLocal) {
+    if (looksLocal()) {
       try {
         const h = await api('/api/health', { auth: false });
         setServerLanIps(h.lanIps);
@@ -65,63 +83,52 @@ export function AuthProvider({ children }) {
         setReady(true);
         return;
       } catch (err) {
-        console.warn('Local API failed, falling back to Firebase:', err);
+        console.warn('Local API failed, using Cloud:', err);
       }
     }
 
-    // Cloud / Firebase Hosting Mode
+    // ---------- Cloud (Firebase) ----------
     setIsFirebase(true);
     setEngineFirebaseMode(true);
-
     try {
-      // ໃຊ້ Promise.race ປ້ອງກັນການຄ້າງ (ບໍ່ໃຫ້ເກີນ 4 ວິນາທີ)
-      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000));
-      const fbStatus = await Promise.race([checkFirebaseSetup(), timeout]);
-      setNeedsSetup(fbStatus.needsSetup);
-      const localUser = getFirebaseSession();
-      if (localUser) {
-        setCurrentUser(localUser);
-      }
+      const done = await withTimeout(cloud.isSetupDone(), 8000);
+      setNeedsSetup(!done);
     } catch {
-      // ຖ້າ timeout ຫຼື offline, ໃຫ້ສະແດງໜ້າ Setup ຫຼື ໂຫຼດ session ທ້ອງຖິ່ນ
-      const localUser = getFirebaseSession();
-      if (localUser) {
-        setCurrentUser(localUser);
-        setNeedsSetup(false);
-      } else {
-        setNeedsSetup(true);
-      }
-    } finally {
-      setReady(true);
+      // ເນັດຊ້າ: ສົມມຸດວ່າຕັ້ງຄ່າແລ້ວ (ໜ້າເຂົ້າລະບົບຈະແຈ້ງ error ເອງຖ້າມີບັນຫາ)
+      setNeedsSetup(false);
     }
-  }, []);
+    authUnsub.current?.();
+    await new Promise((resolve) => {
+      let first = true;
+      authUnsub.current = cloud.watchAuth((profile) => {
+        setCurrentUser(profile);
+        if (first) { first = false; resolve(); }
+      });
+    });
+    setReady(true);
+  }, [setCurrentUser]);
 
-  useEffect(() => { init(); }, [init]);
+  useEffect(() => {
+    init();
+    return () => authUnsub.current?.();
+  }, [init]);
 
-  // session ໝົດອາຍຸ / ຖືກປິດບັນຊີ
+  // session ໝົດອາຍຸ / ຖືກປິດບັນຊີ (server ທ້ອງຖິ່ນ)
   useEffect(() => {
     const onUnauthorized = () => {
       setToken(null);
-      setFirebaseSession(null);
       setCurrentUser(null);
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, []);
+  }, [setCurrentUser]);
 
   // ໂຫຼດລາຍຊື່ຜູ້ໃຊ້
   const refreshUsers = useCallback(async () => {
-    if (isFirebase) {
-      try {
-        const snap = await getDocs(collection(db, 'hotel_users'));
-        setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      } catch { /* ignore */ }
-    } else {
-      try {
-        const r = await api('/api/users');
-        setUsers(r.users || []);
-      } catch { /* ignore */ }
-    }
+    try {
+      if (isFirebase) setUsers(await cloud.cloudListUsers());
+      else setUsers((await api('/api/users')).users || []);
+    } catch { /* ignore */ }
   }, [isFirebase]);
 
   useEffect(() => {
@@ -132,11 +139,14 @@ export function AuthProvider({ children }) {
   // ---------- LOGIN / LOGOUT ----------
   const login = async (username, password) => {
     if (isFirebase) {
-      const res = await firebaseLogin(username, password);
-      if (res.success) {
-        setCurrentUser(res.user);
+      try {
+        const user = await cloud.cloudLogin(username, password);
+        setCurrentUser(user);
+        pushAudit({ action: 'auth.login', details: 'ເຂົ້າລະບົບສຳເລັດ' });
+        return { success: true, user };
+      } catch (e) {
+        return { success: false, message: cloud.friendlyError(e) };
       }
-      return res;
     }
     try {
       const r = await api('/api/auth/login', { method: 'POST', body: { username, password }, auth: false });
@@ -149,28 +159,33 @@ export function AuthProvider({ children }) {
   };
 
   const logout = useCallback(async () => {
+    if (isFirebase) {
+      try { await cloud.cloudLogout(); } catch { /* ignore */ }
+      setCurrentUser(null);
+      return;
+    }
     try { await flush(); } catch { /* ignore */ }
     if (getStatus().pending > 0 && !window.confirm('ຍັງມີຂໍ້ມູນທີ່ຍັງບໍ່ໄດ້ສົ່ງ (ເນັດຂາດ). ອອກຈາກລະບົບຕອນນີ້ ຂໍ້ມູນນັ້ນຈະຫາຍ. ຕ້ອງການອອກແທ້ບໍ່?')) {
       return;
     }
-    if (!isFirebase) {
-      try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
-    }
+    try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
     clearOutbox();
     setToken(null);
-    setFirebaseSession(null);
     setCurrentUser(null);
-  }, [isFirebase]);
+  }, [isFirebase, setCurrentUser]);
 
   // ---------- FIRST-RUN SETUP ----------
   const setupOwner = async ({ username, name, password, phone, importLegacy = false }) => {
     if (isFirebase) {
-      const res = await firebaseSetupOwner({ username, name, password, phone });
-      if (res.success) {
+      try {
+        const user = await cloud.cloudSetupOwner({ username, name, password, phone });
         setNeedsSetup(false);
-        setCurrentUser(res.user);
+        setCurrentUser(user);
+        pushAudit({ action: 'user.create', details: `ສ້າງບັນຊີເຈົ້າຂອງ "${user.username}" (ຕັ້ງຄ່າຄັ້ງທຳອິດ)` });
+        return { success: true };
+      } catch (e) {
+        return { success: false, message: cloud.friendlyError(e) };
       }
-      return res;
     }
     try {
       const r = await api('/api/auth/setup', {
@@ -188,6 +203,7 @@ export function AuthProvider({ children }) {
   };
 
   const importLegacyWithAccounts = async () => {
+    if (isFirebase) return { success: false, message: 'ການນຳເຂົ້າຂໍ້ມູນເກົ່າໃຊ້ໄດ້ສະເພາະ server ທ້ອງຖິ່ນ. ໃນ Cloud ໃຫ້ສ້າງບັນຊີເຈົ້າຂອງ ແລ້ວໃຊ້ "ກູ້ຄືນຂໍ້ມູນ" ໃນໜ້າຕັ້ງຄ່າ' };
     try {
       await api('/api/auth/setup', { method: 'POST', auth: false, body: { mode: 'import', importData: readLegacy() } });
       setNeedsSetup(false);
@@ -198,7 +214,16 @@ export function AuthProvider({ children }) {
   };
 
   const changePassword = async (currentPassword, newPassword) => {
-    if (isFirebase) return { success: true };
+    if (isFirebase) {
+      try {
+        const updated = await cloud.cloudChangePassword(currentPassword, newPassword, currentUser);
+        setCurrentUser(updated);
+        pushAudit({ action: 'auth.password_change', details: 'ປ່ຽນລະຫັດຜ່ານຂອງຕົນເອງ' });
+        return { success: true };
+      } catch (e) {
+        return { success: false, message: cloud.friendlyError(e) };
+      }
+    }
     try {
       const r = await api('/api/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } });
       setCurrentUser(r.user);
@@ -211,12 +236,17 @@ export function AuthProvider({ children }) {
   const usernameExists = (username, exceptId) =>
     users.some(u => u.username.toLowerCase() === (username || '').trim().toLowerCase() && u.id !== exceptId);
 
+  // ---------- ຈັດການຜູ້ໃຊ້ (ເຈົ້າຂອງ) — throw Error ເມື່ອບໍ່ສຳເລັດ ----------
   const addUser = async (userData) => {
     if (isFirebase) {
-      const newId = `u-${Date.now()}`;
-      await setDoc(doc(db, 'hotel_users', newId), { ...userData, id: newId });
-      await refreshUsers();
-      return { ...userData, id: newId };
+      try {
+        const u = await cloud.cloudAddUser(userData);
+        pushAudit({ action: 'user.create', details: `ເພີ່ມຜູ້ໃຊ້ "${u.username}" (${u.role})` });
+        await refreshUsers();
+        return u;
+      } catch (e) {
+        throw new Error(cloud.friendlyError(e));
+      }
     }
     const r = await api('/api/users', { method: 'POST', body: userData });
     await refreshUsers();
@@ -225,12 +255,15 @@ export function AuthProvider({ children }) {
 
   const updateUser = async (id, data) => {
     if (isFirebase) {
-      // eslint-disable-next-line no-unused-vars
-      const { passwordHash, passwordSalt, ...rest } = data;
-      await updateDoc(doc(db, 'hotel_users', id), rest);
-      await refreshUsers();
-      if (id === currentUser?.id) setCurrentUser(prev => ({ ...prev, ...rest }));
-      return { ...data, id };
+      try {
+        const u = await cloud.cloudUpdateUser(id, data, { me: currentUser, users });
+        pushAudit({ action: 'user.update', details: `ແກ້ໄຂຜູ້ໃຊ້ "${u.username}"${data.password ? ' (ຣີເຊັດລະຫັດຜ່ານ)' : ''}` });
+        await refreshUsers();
+        if (id === currentUser?.id) setCurrentUser(prev => ({ ...prev, ...u }));
+        return u;
+      } catch (e) {
+        throw new Error(cloud.friendlyError(e));
+      }
     }
     // eslint-disable-next-line no-unused-vars
     const { passwordHash, passwordSalt, ...rest } = data;
@@ -243,9 +276,15 @@ export function AuthProvider({ children }) {
 
   const deleteUser = async (id) => {
     if (isFirebase) {
-      await deleteDoc(doc(db, 'hotel_users', id));
-      await refreshUsers();
-      return;
+      try {
+        const target = users.find(u => u.id === id);
+        await cloud.cloudDeleteUser(id, { me: currentUser, users });
+        pushAudit({ action: 'user.delete', details: `ລຶບຜູ້ໃຊ້ "${target?.username || id}"` });
+        await refreshUsers();
+        return;
+      } catch (e) {
+        throw new Error(cloud.friendlyError(e));
+      }
     }
     await api(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await refreshUsers();

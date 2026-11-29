@@ -8,10 +8,9 @@ import { logAudit } from '../utils/audit';
 import { computeStayPrice } from '../utils/pricing';
 import { api } from '../utils/api';
 import * as engine from '../utils/syncEngine';
+import * as cloud from '../services/cloud';
 import { useAuth } from './AuthContext';
 import { useToast } from '../components/ToastProvider';
-import { getDocs, getDoc, collection, doc } from 'firebase/firestore';
-import { db } from '../config/firebase';
 
 const HotelContext = createContext(null);
 
@@ -88,7 +87,7 @@ function playChime() {
 }
 
 export function HotelProvider({ children }) {
-  const { currentUser } = useAuth();
+  const { currentUser, ready: authReady, isFirebase: authIsFirebase } = useAuth();
   const { toast } = useToast();
   const isStaff = !!currentUser;
 
@@ -113,17 +112,7 @@ export function HotelProvider({ children }) {
   const loadCatalog = useCallback(async () => {
     try {
       if (engine.isFirebase()) {
-        const [roomsSnap, actsSnap, hDoc] = await Promise.all([
-          getDocs(collection(db, 'hotel_rooms')),
-          getDocs(collection(db, 'hotel_activities')),
-          getDoc(doc(db, 'hotel_info', 'general')),
-        ]);
-        setCatalog({
-          rooms: roomsSnap.docs.map(d => ({ id: d.id, ...d.data() })),
-          guestActivities: actsSnap.docs.map(d => ({ id: d.id, ...d.data() })),
-          hotelInfo: hDoc.exists() ? hDoc.data() : initialHotelInfo,
-          ratePlans: [],
-        });
+        setCatalog(await cloud.fetchCatalog());
         setDataError('');
         return;
       }
@@ -143,8 +132,9 @@ export function HotelProvider({ children }) {
       .catch(e => setDataError(e.message));
   }, []);
 
-  // ເລີ່ມ / ຢຸດ sync ຕາມການ login
+  // ເລີ່ມ / ຢຸດ sync ຕາມການ login (ລໍຖ້າໃຫ້ຮູ້ກ່ອນວ່າໃຊ້ server ທ້ອງຖິ່ນ ຫຼື Cloud)
   useEffect(() => {
+    if (!authReady) return;
     if (currentUser?.id) {
       startSync();
     } else {
@@ -152,16 +142,16 @@ export function HotelProvider({ children }) {
       setDataReady(false);
       loadCatalog();
     }
-  }, [currentUser?.id, loadCatalog, startSync]);
+  }, [authReady, authIsFirebase, currentUser?.id, loadCatalog, startSync]);
 
   // ລູກຄ້າ: ໂຫຼດຫ້ອງວ່າງໃໝ່ທຸກ 60 ວິນາທີ ແລະ ເມື່ອກັບມາເປີດແຖບ
   useEffect(() => {
-    if (isStaff) return undefined;
+    if (isStaff || !authReady) return undefined;
     const timer = setInterval(loadCatalog, 60000);
     const onFocus = () => loadCatalog();
     window.addEventListener('focus', onFocus);
     return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };
-  }, [isStaff, loadCatalog]);
+  }, [isStaff, authReady, loadCatalog]);
 
   // ສະຖານະການເຊື່ອມຕໍ່ + ແຈ້ງເຕືອນ
   useEffect(() => engine.onGlobal((msg) => {
@@ -246,9 +236,24 @@ export function HotelProvider({ children }) {
   };
 
   const addRoom = (roomData) => {
-    const newRoom = { ...roomData, id: roomData.number, currentBookingId: null, images: [] };
+    const newRoom = { ...roomData, id: roomData.number, currentBookingId: null, images: roomData.images || [] };
     setRooms(prev => [...prev, newRoom]);
     logAudit(null, 'room.create', `ເພີ່ມຫ້ອງໃໝ່ ${newRoom.number} (${newRoom.type})`);
+  };
+
+  /** ບັນທຶກຫ້ອງ (ພ້ອມຮູບ) ແລະ ລໍຖ້າຜົນຈາກ Cloud — throw ຖ້າບໍ່ສຳເລັດ */
+  const saveRoomNow = async (id, data, { isNew = false } = {}) => {
+    const existing = syncedRooms.find(r => r.id === id);
+    const item = isNew
+      ? { ...data, id: data.number, currentBookingId: null, images: data.images || [] }
+      : { ...existing, ...data, id };
+    const res = await engine.writeItemNow('rooms', item);
+    if (res === 'local') {
+      if (isNew) addRoom(data); else updateRoom(id, data);
+      return res;
+    }
+    logAudit(null, isNew ? 'room.create' : 'room.update', isNew ? `ເພີ່ມຫ້ອງໃໝ່ ${item.number} (${item.type})` : `ແກ້ໄຂຫ້ອງ ${id}`);
+    return res;
   };
 
   const deleteRoom = (id) => {
@@ -672,26 +677,48 @@ export function HotelProvider({ children }) {
     logAudit(null, 'activity.update', `ແກ້ໄຂຂໍ້ມູນກິດຈະກຳ ${id}`);
   };
 
+  /** ບັນທຶກກິດຈະກຳ (ພ້ອມຮູບ) ແລະ ລໍຖ້າຜົນຈາກ Cloud — throw ຖ້າບໍ່ສຳເລັດ */
+  const saveActivityNow = async (id, data) => {
+    const existing = syncedActivities.find(a => a.id === id);
+    if (!existing) { updateActivity(id, data); return 'local'; } // ຍັງບໍ່ມີຂໍ້ມູນໃນ Cloud → ໃຊ້ທາງເກົ່າ (ບັນທຶກທັງໝົດ)
+    const res = await engine.writeItemNow('guestActivities', { ...existing, ...data, id });
+    if (res === 'local') { updateActivity(id, data); return res; }
+    logAudit(null, 'activity.update', `ແກ້ໄຂຂໍ້ມູນກິດຈະກຳ ${id}`);
+    return res;
+  };
+
   const setHotelInfo = (data) => {
     setHotelInfoState(data);
     logAudit(null, 'hotel.update', 'ແກ້ໄຂຂໍ້ມູນຣີສອດ/ປະຫວັດ');
   };
 
   // ================== PUBLIC (ລູກຄ້າ) ACTIONS ==================
+  // Cloud: ຂຽນເຂົ້າ Firestore ໂດຍກົງ (ກົດຄວາມປອດໄພກວດ) / ທ້ອງຖິ່ນ: ຜ່ານ API ຂອງ server
+  const cloudCall = async (fn) => {
+    try { return await fn(); } catch (e) { throw new Error(cloud.friendlyError(e)); }
+  };
   const submitOnlineBooking = async (data) => {
+    if (engine.isFirebase()) {
+      const booking = await cloudCall(() => cloud.submitGuestBooking(data));
+      loadCatalog();
+      return booking;
+    }
     const res = await api('/api/public/bookings', { method: 'POST', body: data, auth: false });
     loadCatalog();
     return res.booking;
   };
   const submitOnlineActivityBooking = async (data) => {
+    if (engine.isFirebase()) return cloudCall(() => cloud.submitGuestActivity(data));
     const res = await api('/api/public/activity-bookings', { method: 'POST', body: data, auth: false });
     return res.sale;
   };
-  const fetchPublicBooking = async (id, token) => {
+  const fetchPublicBooking = useCallback(async (id, token) => {
+    if (engine.isFirebase()) return cloudCall(() => cloud.fetchPublicBookingCloud(id, token));
     const res = await api(`/api/public/bookings/${encodeURIComponent(id)}?t=${encodeURIComponent(token || '')}`, { auth: false });
     return res.booking;
-  };
+  }, []);
   const signPublicBooking = async (id, token, signatureDataUrl) => {
+    if (engine.isFirebase()) return cloudCall(() => cloud.signPublicBookingCloud(id, token, signatureDataUrl));
     const res = await api(`/api/public/bookings/${encodeURIComponent(id)}/signature?t=${encodeURIComponent(token || '')}`, {
       method: 'POST', body: { signatureDataUrl }, auth: false,
     });
@@ -715,12 +742,12 @@ export function HotelProvider({ children }) {
     <HotelContext.Provider value={{
       rooms, bookings, hotelInfo, guestActivities, activitySales, shiftCloses, expenses, maintenanceLogs, ratePlans,
       isStaff, dataReady, dataError, syncStatus, pendingOnlineCount, retrySync: startSync, loadCatalog,
-      updateRoom, setRoomStatus, addRoom, deleteRoom, markClean,
+      updateRoom, setRoomStatus, addRoom, deleteRoom, markClean, saveRoomNow,
       isRoomAvailableForDates, getRoomStatusOnDate, quoteStay,
       createBooking, updateBooking, checkIn, checkOut, cancelBooking, markNoShow,
       confirmBooking, rejectBooking, addExtraChargeToBooking, getPaidTotal, getBookingPayments,
       getBookingForRoom, getActiveBookingForRoom,
-      addActivitySale, updateActivitySale, cancelActivitySale, updateActivity,
+      addActivitySale, updateActivitySale, cancelActivitySale, updateActivity, saveActivityNow,
       addShiftClose,
       addExpense, updateExpense, deleteExpense,
       reportMaintenance, resolveMaintenance,

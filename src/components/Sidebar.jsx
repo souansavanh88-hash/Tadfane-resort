@@ -58,7 +58,9 @@ export default function Sidebar({ activePage, navigate, isOpen, onChangePassword
   return (
     <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
       <div className="sidebar-logo">
-        <div className="sidebar-logo-icon">🏨</div>
+        <div className="sidebar-logo-icon" style={{ background: '#fff', overflow: 'hidden', padding: 0 }}>
+          <img src="/logo-icon.jpg" alt="Tad Fane" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        </div>
         <div className="sidebar-logo-name">ຣີສອດຕາດຟານ</div>
         <div className="sidebar-logo-sub">Resort Management System</div>
       </div>

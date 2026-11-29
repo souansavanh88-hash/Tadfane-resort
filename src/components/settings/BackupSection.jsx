@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../../utils/api';
 import { useToast } from '../ToastProvider';
+import { useAuth } from '../../context/AuthContext';
+import { pushAudit } from '../../utils/syncEngine';
+import * as cloud from '../../services/cloud';
 import { todayStr, formatDateTime } from '../../data/initialData';
 
 function formatBytes(bytes) {
@@ -11,26 +14,38 @@ function formatBytes(bytes) {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+function daysSince(iso) {
+  if (!iso) return Infinity;
+  return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+}
+
 export default function BackupSection() {
   const { toast } = useToast();
+  const { isFirebase, currentUser } = useAuth();
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [restoreProgress, setRestoreProgress] = useState('');
   const [dailyBackups, setDailyBackups] = useState([]);
   const [backupDir, setBackupDir] = useState('');
   const [loadingBackups, setLoadingBackups] = useState(false);
+  const [lastBackup, setLastBackup] = useState(null);
 
   const loadDailyBackups = useCallback(async () => {
     setLoadingBackups(true);
     try {
-      const res = await api('/api/admin/backups');
-      setDailyBackups(res.files || []);
-      setBackupDir(res.dir || '');
+      if (isFirebase) {
+        setLastBackup(await cloud.getLastBackupInfo());
+      } else {
+        const res = await api('/api/admin/backups');
+        setDailyBackups(res.files || []);
+        setBackupDir(res.dir || '');
+      }
     } catch {
       // ignore
     } finally {
       setLoadingBackups(false);
     }
-  }, []);
+  }, [isFirebase]);
 
   useEffect(() => {
     loadDailyBackups();
@@ -40,7 +55,14 @@ export default function BackupSection() {
   const handleDownloadBackup = async () => {
     setDownloading(true);
     try {
-      const data = await api('/api/admin/backup');
+      let data;
+      if (isFirebase) {
+        data = await cloud.exportBackup(currentUser);
+        pushAudit({ action: 'system.backup', details: 'ດາວໂຫຼດໄຟລ໌ສຳຮອງຂໍ້ມູນ' });
+        setLastBackup({ lastAt: data.exportedAt, by: currentUser?.username });
+      } else {
+        data = await api('/api/admin/backup');
+      }
       const jsonStr = JSON.stringify(data, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -83,19 +105,25 @@ export default function BackupSection() {
         }
 
         setRestoring(true);
-        await api('/api/admin/restore', {
-          method: 'POST',
-          body: { backup: parsed },
-        });
+        if (isFirebase) {
+          const r = await cloud.restoreBackup(parsed, (done, total) => setRestoreProgress(`${done}/${total}`));
+          pushAudit({ action: 'system.restore', details: `ກູ້ຄືນຂໍ້ມູນຈາກໄຟລ໌ສຳຮອງ (${parsed.exportedAt || '-'}, ${r.count} ລາຍການ)` });
+        } else {
+          await api('/api/admin/restore', {
+            method: 'POST',
+            body: { backup: parsed },
+          });
+        }
 
         toast('♻️ ກູ້ຄືນຂໍ້ມູນສຳເລັດ! ກຳລັງຣີໂຫຼດໜ້າ...', 'success');
         setTimeout(() => {
           window.location.reload();
         }, 1500);
       } catch (err) {
-        toast(`ກູ້ຄືນບໍ່ສຳເລັດ: ${err.message}`, 'error');
+        toast(`ກູ້ຄືນບໍ່ສຳເລັດ: ${cloud.friendlyError(err)}`, 'error');
       } finally {
         setRestoring(false);
+        setRestoreProgress('');
         e.target.value = '';
       }
     };
@@ -108,7 +136,7 @@ export default function BackupSection() {
         <div>
           <div className="section-title">💾 ສຳຮອງ &amp; ກູ້ຄືນຂໍ້ມູນ (Backup &amp; Restore)</div>
           <div className="section-subtitle">
-            ປ້ອງກັນຂໍ້ມູນສູນຫາຍ ໂດຍການດາວໂຫຼດໄຟລ໌ສຳຮອງ ແລະ ຕິດຕາມສຳຮອງອັດຕະໂນມັດຂອງ server
+            ປ້ອງກັນຂໍ້ມູນສູນຫາຍ ໂດຍການດາວໂຫຼດໄຟລ໌ສຳຮອງເກັບໄວ້ເປັນປະຈຳ
           </div>
         </div>
       </div>
@@ -141,11 +169,13 @@ export default function BackupSection() {
               ♻️ ກູ້ຄືນຂໍ້ມູນຈາກໄຟລ໌ (Restore)
             </div>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: '14px' }}>
-              ນຳໄຟລ໌ສຳຮອງ <code>.json</code> ມາກູ້ຄືນໃນລະບົບ (ເຊັ່ນ: ຍ້າຍເຄື່ອງ server ໃໝ່ ຫຼື ກູ້ຄືນຍ້ອນຫຼັງ). ລະບົບຈະສຳຮອງຖານຂໍ້ມູນປັດຈຸບັນໄວ້ກ່ອນກູ້ຄືນໂດຍອັດຕະໂນມັດ.
+              {isFirebase
+                ? <>ນຳໄຟລ໌ສຳຮອງ <code>.json</code> ມາກູ້ຄືນ (ໃຊ້ໄດ້ທັງໄຟລ໌ຈາກ Cloud ແລະ ຈາກ server ທ້ອງຖິ່ນ). ຂໍ້ມູນປັດຈຸບັນຈະຖືກແທນທີ່ທັງໝົດ — <strong>ດາວໂຫຼດໄຟລ໌ສຳຮອງກ່ອນທຸກຄັ້ງ</strong>. ບັນຊີຜູ້ໃຊ້ ແລະ ລະຫັດຜ່ານ ບໍ່ຖືກປ່ຽນ.</>
+                : <>ນຳໄຟລ໌ສຳຮອງ <code>.json</code> ມາກູ້ຄືນໃນລະບົບ (ເຊັ່ນ: ຍ້າຍເຄື່ອງ server ໃໝ່ ຫຼື ກູ້ຄືນຍ້ອນຫຼັງ). ລະບົບຈະສຳຮອງຖານຂໍ້ມູນປັດຈຸບັນໄວ້ກ່ອນກູ້ຄືນໂດຍອັດຕະໂນມັດ.</>}
             </p>
           </div>
           <label className="btn btn-warning" style={{ width: '100%', padding: '12px', fontWeight: 800, textAlign: 'center', cursor: restoring ? 'not-allowed' : 'pointer' }}>
-            {restoring ? '⏳ ກຳລັງກູ້ຄືນ...' : '📂 ເລືອກໄຟລ໌ສຳຮອງ (.json) ເພື່ອກູ້ຄືນ'}
+            {restoring ? `⏳ ກຳລັງກູ້ຄືນ... ${restoreProgress}` : '📂 ເລືອກໄຟລ໌ສຳຮອງ (.json) ເພື່ອກູ້ຄືນ'}
             <input
               type="file"
               accept=".json"
@@ -157,7 +187,27 @@ export default function BackupSection() {
         </div>
       </div>
 
-      {/* Automatic Daily Backups on Server */}
+      {isFirebase ? (
+        <div className="card" style={{ padding: '20px', border: daysSince(lastBackup?.lastAt) > 7 ? '1px solid #f87171' : '1px solid var(--border)' }}>
+          <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-primary)', marginBottom: '6px' }}>
+            🛡️ ສະຖານະການສຳຮອງ (Cloud)
+          </div>
+          {loadingBackups ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>⏳ ກຳລັງໂຫຼດ...</div>
+          ) : lastBackup?.lastAt ? (
+            <div style={{ fontSize: '0.85rem', color: daysSince(lastBackup.lastAt) > 7 ? '#b91c1c' : '#047857' }}>
+              {daysSince(lastBackup.lastAt) > 7 ? '⚠️' : '✅'} ສຳຮອງຄັ້ງລ່າສຸດ: <strong>{formatDateTime(lastBackup.lastAt)}</strong>
+              {lastBackup.by && <> ໂດຍ {lastBackup.by}</>} ({daysSince(lastBackup.lastAt)} ວັນກ່ອນ)
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.85rem', color: '#b91c1c' }}>⚠️ ຍັງບໍ່ເຄີຍດາວໂຫຼດໄຟລ໌ສຳຮອງ</div>
+          )}
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px', lineHeight: 1.6 }}>
+            ຂໍ້ມູນຢູ່ໃນ Google Cloud (Firestore) ເຊິ່ງມີຄວາມປອດໄພສູງຢູ່ແລ້ວ ແຕ່ຄວນດາວໂຫຼດໄຟລ໌ສຳຮອງເກັບໄວ້ <strong>ຢ່າງໜ້ອຍອາທິດລະຄັ້ງ</strong>
+            ເພື່ອປ້ອງກັນການລຶບຂໍ້ມູນຜິດພາດ.
+          </div>
+        </div>
+      ) : (
       <div className="card" style={{ padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <div>
@@ -205,6 +255,7 @@ export default function BackupSection() {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

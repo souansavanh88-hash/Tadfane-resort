@@ -7,6 +7,7 @@ import {
   formatCurrency, formatDate, todayStr
 } from '../data/initialData';
 import BookingForm from './BookingForm';
+import { StoredImage } from '../services/imageStore';
 import CheckInModal from './CheckInModal';
 import CheckOutModal from './CheckOutModal';
 import CheckInRegistrationModal from './CheckInRegistrationModal';
@@ -23,7 +24,14 @@ const STATUS_DISPLAY_MAP = {
   maintenance: { label: 'ປິດສ້ອມແປງ', emoji: '⚫', badgeClass: 'badge-maintenance', color: '#6b7280' },
 };
 
-export default function RoomModal({ room, selectedDate, initialView = 'detail', onClose }) {
+export default function RoomModal({
+  room,
+  selectedDate,
+  initialView = 'detail',
+  initialMultiRoom = false,
+  preselectedRooms = [],
+  onClose
+}) {
   const {
     bookings, getRoomStatusOnDate,
     markNoShow, confirmBooking,
@@ -33,6 +41,7 @@ export default function RoomModal({ room, selectedDate, initialView = 'detail', 
   const { toast } = useToast();
 
   const [view, setView] = useState(initialView); // detail | booking | quick_pay | edit | checkin | checkout | registration
+  const [multiRoomTrigger, setMultiRoomTrigger] = useState(false);
   const [imgIndex, setImgIndex] = useState(0);
   const [cancelTarget, setCancelTarget] = useState(null); // { booking, mode: 'cancel' | 'reject' }
 
@@ -138,8 +147,10 @@ export default function RoomModal({ room, selectedDate, initialView = 'detail', 
         <div className="modal modal-lg">
           <BookingForm
             preselectedRoom={room}
+            preselectedRooms={preselectedRooms}
             defaultCheckIn={targetDate}
             initialDirectCheckIn={view === 'quick_pay'}
+            initialMultiRoom={multiRoomTrigger || initialMultiRoom}
             bookingToEdit={view === 'edit' ? activeBooking : null}
             onClose={onClose}
             onBack={() => setView('detail')}
@@ -303,6 +314,26 @@ export default function RoomModal({ room, selectedDate, initialView = 'detail', 
                     <button className="btn btn-primary" onClick={() => setView('booking')} style={{ flex: 1 }}>
                       📋 ຈອງຫ້ອງລ່ວງໜ້າ
                     </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{
+                        background: 'linear-gradient(135deg, #183D2D, #166534)',
+                        color: '#fff',
+                        fontWeight: 700,
+                        padding: '6px 12px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                      onClick={() => {
+                        setMultiRoomTrigger(true);
+                        setView('booking');
+                      }}
+                      title="ຈອງຫຼາຍຫ້ອງພ້ອມກັນໃນບິນດຽວ (Group Booking)"
+                    >
+                      🏨 ຈອງຫຼາຍຫ້ອງ (ກຸ່ມ)
+                    </button>
                     <button className="btn btn-ghost btn-sm" onClick={handleSetMaintenance}>
                       🔧 ປິດສ້ອມແປງ
                     </button>
@@ -418,7 +449,7 @@ export default function RoomModal({ room, selectedDate, initialView = 'detail', 
           {room.images && room.images.length > 0 && (
             <div className="carousel" style={{ marginBottom: '16px' }}>
               {room.images.map((img, i) => (
-                <img key={i} src={img} alt={`ຫ້ອງ ${room.number}`} className={`carousel-img ${i === imgIndex ? 'active' : ''}`} />
+                <StoredImage key={i} src={img} alt={`ຫ້ອງ ${room.number}`} className={`carousel-img ${i === imgIndex ? 'active' : ''}`} />
               ))}
               {room.images.length > 1 && (
                 <>

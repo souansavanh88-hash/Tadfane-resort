@@ -3,6 +3,10 @@ import { useHotel } from '../context/HotelContext';
 import { formatCurrency, ROOM_TYPES } from '../data/initialData';
 
 const ROOM_TYPES_EN = {
+  single: 'Single Room',
+  double: 'Double Room',
+  twin: 'Twin Room',
+  triple: 'Triple Room',
   standard: 'Standard Room',
   superior: 'Superior Room',
   deluxe: 'Deluxe Room',

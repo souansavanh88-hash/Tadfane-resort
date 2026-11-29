@@ -1,9 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useAuth } from '../context/AuthContext';
 import { ROOM_TYPES, AMENITIES_LIST, formatCurrency, otherServicesList, todayStr, addDays } from '../data/initialData';
 import { TRANSLATIONS, nationalitiesList } from '../data/translations';
 import PrintReceipt from '../components/PrintReceipt';
+import VersionBadge, { APP_VERSION, APP_BUILD } from '../components/VersionBadge';
+import { useImageSrc, StoredImage, BgImage } from '../services/imageStore';
 
 // ກວດສອບວ່າຫ້ອງວ່າງໃນຊ່ວງວັນທີທີ່ເລືອກ
 function isRoomAvailableForDates(room, bookings, checkIn, checkOut) {
@@ -18,6 +20,82 @@ function isRoomAvailableForDates(room, bookings, checkIn, checkOut) {
 
 // guestActivities are dynamically loaded from HotelContext state
 
+const STORY_FIELD_MAP = {
+  lo: 'storyLo',
+  th: 'storyTh',
+  en: 'storyEn',
+  vi: 'storyVi',
+  ko: 'storyKo',
+};
+
+function renderInlineBold(text) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
+function renderStoryBlocks(text) {
+  if (!text) return null;
+  const blocks = String(text).trim().split(/\n\s*\n/);
+  return blocks.map((block, bIdx) => {
+    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    if (!lines.length) return null;
+
+    if (lines.length === 1 && lines[0].startsWith('### ')) {
+      return (
+        <h3 key={bIdx} className="gp-story-heading">
+          {renderInlineBold(lines[0].slice(4))}
+        </h3>
+      );
+    }
+
+    if (lines.every(l => l.startsWith('> '))) {
+      return (
+        <blockquote key={bIdx} className="gp-story-quote">
+          {lines.map((l, i) => (
+            <div key={i}>{renderInlineBold(l.slice(2))}</div>
+          ))}
+        </blockquote>
+      );
+    }
+
+    if (lines.every(l => l.startsWith('* ') || l.startsWith('- ') || l.startsWith('• '))) {
+      return (
+        <ul key={bIdx} className="gp-story-list">
+          {lines.map((l, i) => (
+            <li key={i}>{renderInlineBold(l.slice(2))}</li>
+          ))}
+        </ul>
+      );
+    }
+
+    if (bIdx === blocks.length - 1 && lines.some(l => l.includes('TAD FANE WATERFALL'))) {
+      return (
+        <div key={bIdx} className="gp-story-signoff">
+          {lines.map((l, i) => (
+            <div key={i}>{renderInlineBold(l)}</div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <p key={bIdx} className="gp-story-p">
+        {lines.map((l, i) => (
+          <span key={i}>
+            {renderInlineBold(l)}
+            {i < lines.length - 1 && <br />}
+          </span>
+        ))}
+      </p>
+    );
+  });
+}
+
 export default function GuestPage({ onGoLogin }) {
   const { rooms, bookings, hotelInfo, setHotelInfo, guestActivities, lang, changeLang: setLang, t } = useHotel();
   const { currentUser } = useAuth();
@@ -25,9 +103,16 @@ export default function GuestPage({ onGoLogin }) {
   const [isEditingHistory, setIsEditingHistory] = useState(false);
   const [editHistoryText, setEditHistoryText] = useState('');
 
+  const getStoryText = (targetLang = lang) => {
+    const field = STORY_FIELD_MAP[targetLang];
+    const custom = field ? hotelInfo?.[field] : '';
+    if (custom && custom.trim()) return custom;
+    return TRANSLATIONS[targetLang]?.historyContent || t('historyContent');
+  };
+
   const getCustomDesc = (act) => {
     if (!act) return '';
-    // Resolve based on active language code (lo, th, en, vi)
+    // Resolve based on active language code (lo, th, en, vi, ko)
     if (lang === 'lo') {
       return (act.customDescriptionLo && act.customDescriptionLo.trim()) || act.customDescription || t(act.descKey);
     }
@@ -39,6 +124,9 @@ export default function GuestPage({ onGoLogin }) {
     }
     if (lang === 'vi') {
       return (act.customDescriptionVi && act.customDescriptionVi.trim()) || t(act.descKey);
+    }
+    if (lang === 'ko') {
+      return (act.customDescriptionKo && act.customDescriptionKo.trim()) || t(act.descKey);
     }
     return t(act.descKey);
   };
@@ -248,13 +336,11 @@ export default function GuestPage({ onGoLogin }) {
               </div>
             </div>
 
-            <div style={{
-              width: '100%', height: '320px', background: 'rgba(66, 107, 78, 0.05)',
-              borderRadius: 'var(--radius-lg)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '5rem', marginBottom: '24px', border: '1px solid var(--border)',
-              backgroundImage: act.images && act.images.length > 0 ? `url(${act.images[0]})` : 'url("/tadfane.jpg")',
-              backgroundSize: 'cover', backgroundPosition: 'center'
-            }} />
+            <ActivityImageGallery
+              images={act.images}
+              title={act.label || t(act.id)}
+              emoji={act.emoji}
+            />
 
             <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '12px' }}>
               📜 {t('description')}
@@ -304,7 +390,7 @@ export default function GuestPage({ onGoLogin }) {
             {room.images && room.images.length > 0 ? (
               <>
                 {room.images.map((img, i) => (
-                  <img key={i} src={img} alt={`Room ${room.number}`}
+                  <StoredImage key={i} src={img} alt={`Room ${room.number}`}
                     className={`carousel-img ${i === imgIndex ? 'active' : ''}`} />
                 ))}
                 {room.images.length > 1 && (
@@ -331,7 +417,7 @@ export default function GuestPage({ onGoLogin }) {
           {room.images && room.images.length > 1 && (
             <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '8px', marginBottom: '24px' }}>
               {room.images.map((img, i) => (
-                <img
+                <StoredImage
                   key={i}
                   src={img}
                   alt={`Room thumb ${i}`}
@@ -544,12 +630,12 @@ export default function GuestPage({ onGoLogin }) {
                 const img = act.images && act.images.length > 0 ? act.images[0] : null;
                 return (
                   <div key={act.id} className="gp-tile" onClick={() => goToTab(act.id)}>
-                    <div className="gp-tile-media" style={img ? { backgroundImage: `url(${img})` } : undefined}>
+                    <BgImage className="gp-tile-media" src={img}>
                       {!img && <span className="gp-tile-emoji">{act.emoji}</span>}
                       {act.price > 0 && (
                         <span className="gp-tile-price">{formatCurrency(act.price)} / ທ່ານ</span>
                       )}
-                    </div>
+                    </BgImage>
                     <div className="gp-tile-body">
                       <h3 className="gp-tile-title">{act.emoji} {t(act.id)}</h3>
                       <p className="gp-tile-desc">{getCustomDesc(act)}</p>
@@ -567,20 +653,14 @@ export default function GuestPage({ onGoLogin }) {
             <div className="gp-about-body">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
                 <div>
-                  <span className="gp-section-eyebrow">ກ່ຽວກັບພວກເຮົາ</span>
+                  <span className="gp-section-eyebrow">{t('aboutUs')}</span>
                   <h2 className="gp-section-title">{t('historyTitle')}</h2>
                 </div>
                 {!isEditingHistory && currentUser?.role === 'owner' && (
                   <button
                     className="btn btn-outline-primary btn-sm"
                     onClick={() => {
-                      let curText = '';
-                      if (lang === 'lo') curText = hotelInfo?.customHistoryLo || t('historyContent');
-                      else if (lang === 'th') curText = hotelInfo?.customHistoryTh || t('historyContent');
-                      else if (lang === 'en') curText = hotelInfo?.customHistoryEn || t('historyContent');
-                      else if (lang === 'vi') curText = hotelInfo?.customHistoryVi || t('historyContent');
-                      else curText = hotelInfo?.customHistory || t('historyContent');
-                      setEditHistoryText(curText);
+                      setEditHistoryText(getStoryText(lang));
                       setIsEditingHistory(true);
                     }}
                   >
@@ -593,17 +673,16 @@ export default function GuestPage({ onGoLogin }) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '14px' }}>
                   <textarea
                     className="form-textarea"
-                    rows={8}
+                    rows={12}
                     value={editHistoryText}
                     onChange={e => setEditHistoryText(e.target.value)}
-                    style={{ width: '100%', fontSize: '1rem', lineHeight: '1.7', padding: '12px', borderRadius: '8px' }}
+                    style={{ width: '100%', fontSize: '0.95rem', lineHeight: '1.7', padding: '12px', borderRadius: '8px' }}
                   />
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button
                       className="btn btn-success btn-sm"
                       onClick={() => {
-                        const fieldMap = { lo: 'customHistoryLo', th: 'customHistoryTh', en: 'customHistoryEn', vi: 'customHistoryVi' };
-                        const field = fieldMap[lang] || 'customHistory';
+                        const field = STORY_FIELD_MAP[lang] || 'storyLo';
                         setHotelInfo({ ...hotelInfo, [field]: editHistoryText });
                         setIsEditingHistory(false);
                       }}
@@ -616,15 +695,9 @@ export default function GuestPage({ onGoLogin }) {
                   </div>
                 </div>
               ) : (
-                <p className="gp-about-text">
-                  {(() => {
-                    if (lang === 'lo' && hotelInfo?.customHistoryLo) return hotelInfo.customHistoryLo;
-                    if (lang === 'th' && hotelInfo?.customHistoryTh) return hotelInfo.customHistoryTh;
-                    if (lang === 'en' && hotelInfo?.customHistoryEn) return hotelInfo.customHistoryEn;
-                    if (lang === 'vi' && hotelInfo?.customHistoryVi) return hotelInfo.customHistoryVi;
-                    return hotelInfo?.customHistory || t('historyContent');
-                  })()}
-                </p>
+                <div className="gp-about-text gp-story">
+                  {renderStoryBlocks(getStoryText(lang))}
+                </div>
               )}
             </div>
           </section>
@@ -644,12 +717,12 @@ export default function GuestPage({ onGoLogin }) {
                   const img = act.images && act.images.length > 0 ? act.images[0] : null;
                   return (
                     <div key={act.id} className="gp-tile" onClick={() => goToTab(act.id)}>
-                      <div className="gp-tile-media" style={img ? { backgroundImage: `url(${img})` } : undefined}>
+                      <BgImage className="gp-tile-media" src={img}>
                         {!img && <span className="gp-tile-emoji">{act.emoji}</span>}
                         <span className="gp-tile-price free">
                           {t('freeAdmission', { defaultValue: 'ເຂົ້າຊົມຟຣີ' })}
                         </span>
-                      </div>
+                      </BgImage>
                       <div className="gp-tile-body">
                         <h3 className="gp-tile-title">{act.emoji} {t(act.id)}</h3>
                         <p className="gp-tile-desc">{getCustomDesc(act)}</p>
@@ -963,13 +1036,11 @@ export default function GuestPage({ onGoLogin }) {
                 </div>
               </div>
 
-              <div style={{
-                width: '100%', height: '320px', background: 'rgba(66, 107, 78, 0.05)',
-                borderRadius: 'var(--radius-lg)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: '6rem', marginBottom: '24px', border: '1px solid var(--border)',
-                backgroundImage: act.images && act.images.length > 0 ? `url(${act.images[0]})` : 'url("/tadfane.jpg")',
-                backgroundSize: 'cover', backgroundPosition: 'center'
-              }} />
+              <ActivityImageGallery
+                images={act.images}
+                title={act.label || t(act.id)}
+                emoji={act.emoji}
+              />
 
               <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '12px' }}>
                 📜 {t('description')}
@@ -1141,7 +1212,7 @@ function GuestLayout({ children, hotelInfo, onGoLogin, lang, setLang, t }) {
         boxShadow: '0 2px 10px rgba(0,0,0,0.1)'
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span style={{ fontSize: '1.4rem' }}>🏨</span>
+          <img src="/logo-icon.jpg" alt="Tad Fane Resort" style={{ width: '44px', height: '44px', objectFit: 'contain', background: '#fff', borderRadius: '10px', flexShrink: 0 }} />
           <div>
             <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#FFF9F0' }}>
               {hotelInfo?.name || 'ຣີສອດຕາດຟານ'}
@@ -1173,6 +1244,7 @@ function GuestLayout({ children, hotelInfo, onGoLogin, lang, setLang, t }) {
               </button>
             ))}
           </div>
+          <VersionBadge variant="dark" compact />
           <button className="btn btn-sm" style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.3)', color: '#FFF9F0', cursor: 'pointer' }} onClick={onGoLogin}>{t('staffLogin')}</button>
         </div>
       </nav>
@@ -1184,7 +1256,305 @@ function GuestLayout({ children, hotelInfo, onGoLogin, lang, setLang, t }) {
       }}>
         <div>{hotelInfo?.name} © 2026</div>
         {hotelInfo?.phone && <div style={{ marginTop: '4px' }}>📞 {hotelInfo.phone}</div>}
+        <div style={{ marginTop: '6px', opacity: 0.8, fontFamily: 'monospace', fontSize: '0.72rem' }}>v{APP_VERSION} · build {APP_BUILD}</div>
       </footer>
+    </div>
+  );
+}
+
+// ======= ACTIVITY IMAGE GALLERY (Carousel, dots, counter, thumbnails, ambient sharp viewer) =======
+function ActivityImageGallery({ images = [], title = '', emoji = '🏕️' }) {
+  const [index, setIndex] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    setIndex(0);
+  }, [images]);
+
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const count = hasImages ? images.length : 0;
+  const currentRef = hasImages ? images[Math.min(index, count - 1)] : null;
+  const currentImg = useImageSrc(currentRef);
+
+  return (
+    <div style={{ marginBottom: '24px' }}>
+      <div
+        className="carousel"
+        style={{
+          width: '100%',
+          height: '440px',
+          maxHeight: '62vh',
+          borderRadius: 'var(--radius-xl)',
+          overflow: 'hidden',
+          position: 'relative',
+          background: '#0f172a',
+          border: '1px solid var(--border)',
+          boxShadow: '0 6px 24px rgba(0,0,0,0.12)'
+        }}
+      >
+        {currentImg ? (
+          <>
+            {/* Ambient blurred backdrop — no harsh empty borders */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: -10,
+                backgroundImage: `url(${currentImg})`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+                filter: 'blur(20px) brightness(0.55)',
+                transform: 'scale(1.08)',
+                zIndex: 1
+              }}
+            />
+            {/* Native Sharp Image (contain = no pixel stretching or cropping) */}
+            <img
+              src={currentImg}
+              alt={title}
+              onClick={() => setIsFullscreen(true)}
+              title="ຄລິກເພື່ອເບິ່ງຮູບໃຫຍ່ (Click to view full size)"
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                display: 'block',
+                cursor: 'zoom-in',
+                transition: 'transform 0.2s ease'
+              }}
+            />
+          </>
+        ) : hasImages ? (
+          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '0.9rem', opacity: 0.8 }}>
+            ⏳ ກຳລັງໂຫຼດຮູບ...
+          </div>
+        ) : (
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              backgroundImage: 'url("/tadfane.jpg")',
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '5rem'
+            }}
+          >
+            {emoji}
+          </div>
+        )}
+
+        {/* Counter badge: 📷 1 / 6 + Zoom hint */}
+        {count > 0 && currentImg && (
+          <div
+            onClick={() => setIsFullscreen(true)}
+            style={{
+              position: 'absolute',
+              top: '14px',
+              right: '14px',
+              background: 'rgba(0,0,0,0.72)',
+              color: '#fff',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              padding: '5px 12px',
+              borderRadius: '999px',
+              backdropFilter: 'blur(6px)',
+              letterSpacing: '0.5px',
+              zIndex: 4,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+            title="ຄລິກເພື່ອເບິ່ງຮູບໃຫຍ່"
+          >
+            <span>📷 {count > 1 ? `${index + 1} / ${count}` : '1 ຮູບ'}</span>
+            <span style={{ opacity: 0.75, fontSize: '0.75rem' }}>🔍</span>
+          </div>
+        )}
+
+        {/* Navigation Buttons (‹ and ›) */}
+        {count > 1 && (
+          <>
+            <button
+              type="button"
+              className="carousel-btn carousel-btn-prev"
+              onClick={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                setIndex(i => (i - 1 + count) % count);
+              }}
+              style={{ zIndex: 4 }}
+              aria-label="Previous"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="carousel-btn carousel-btn-next"
+              onClick={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                setIndex(i => (i + 1) % count);
+              }}
+              style={{ zIndex: 4 }}
+              aria-label="Next"
+            >
+              ›
+            </button>
+
+            {/* Dots */}
+            <div className="carousel-dots" style={{ zIndex: 4 }}>
+              {images.map((_, i) => (
+                <div
+                  key={i}
+                  className={`carousel-dot ${i === index ? 'active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setIndex(i);
+                  }}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Thumbnails row */}
+      {count > 1 && (
+        <div
+          style={{
+            display: 'flex',
+            gap: '10px',
+            overflowX: 'auto',
+            padding: '10px 2px',
+            marginTop: '8px',
+            scrollbarWidth: 'thin'
+          }}
+        >
+          {images.map((img, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setIndex(i)}
+              style={{
+                width: '88px',
+                height: '64px',
+                flexShrink: 0,
+                padding: 0,
+                border: i === index ? '3px solid var(--accent, #d4a373)' : '1px solid var(--border)',
+                borderRadius: '8px',
+                overflow: 'hidden',
+                cursor: 'pointer',
+                opacity: i === index ? 1 : 0.65,
+                transform: i === index ? 'scale(1.04)' : 'scale(1)',
+                transition: 'all 0.2s ease',
+                background: '#000'
+              }}
+              title={`ຮູບທີ ${i + 1}`}
+            >
+              <StoredImage
+                src={img}
+                alt={`${title} thumb ${i + 1}`}
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Fullscreen Lightbox Modal */}
+      {isFullscreen && currentImg && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.92)',
+            zIndex: 9999,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+            backdropFilter: 'blur(8px)'
+          }}
+          onClick={() => setIsFullscreen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(false)}
+            style={{
+              position: 'absolute',
+              top: '20px',
+              right: '24px',
+              background: 'rgba(255,255,255,0.2)',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '50%',
+              width: '44px',
+              height: '44px',
+              fontSize: '1.4rem',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 10000
+            }}
+          >
+            ✕
+          </button>
+
+          <img
+            src={currentImg}
+            alt={title}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '92vw',
+              maxHeight: '82vh',
+              objectFit: 'contain',
+              borderRadius: '12px',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.5)'
+            }}
+          />
+
+          {count > 1 && (
+            <div
+              style={{
+                marginTop: '16px',
+                display: 'flex',
+                gap: '12px',
+                alignItems: 'center',
+                color: '#fff',
+                fontSize: '0.9rem',
+                fontWeight: 600
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setIndex(i => (i - 1 + count) % count)}
+                className="btn btn-sm"
+                style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', borderRadius: '20px', padding: '6px 16px' }}
+              >
+                ‹ ຮູບກ່ອນໜ້າ
+              </button>
+              <span>{index + 1} / {count}</span>
+              <button
+                type="button"
+                onClick={() => setIndex(i => (i + 1) % count)}
+                className="btn btn-sm"
+                style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', borderRadius: '20px', padding: '6px 16px' }}
+              >
+                ຮູບຕໍ່ໄປ ›
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1234,7 +1604,7 @@ function GuestRoomCard({ room, isAvailable = true, isDatesSelected = false, t, o
         overflow: 'hidden'
       }}>
         {room.images && room.images.length > 0 ? (
-          <img
+          <StoredImage
             src={room.images[0]}
             alt={`Room ${room.number}`}
             style={{

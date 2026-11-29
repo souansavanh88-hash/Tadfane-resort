@@ -1,8 +1,214 @@
 rules_version = '2';
+
+// ================== ກົດຄວາມປອດໄພ Firestore — ຣີສອດຕາດຟານ ==================
+// ຫຼັກການ:
+//  - ພະນັກງານຕ້ອງເຂົ້າລະບົບດ້ວຍ Firebase Authentication ແລະ ມີເອກະສານ hotel_users/{uid} ທີ່ active
+//  - ສິດອ່ານ/ຂຽນ ແຍກຕາມບົດບາດ (owner / reception / housekeeping) — ຄືກັນກັບ server ທ້ອງຖິ່ນ
+//  - ລູກຄ້າ (ບໍ່ login) ອ່ານໄດ້ສະເພາະຂໍ້ມູນສາທາລະນະ ແລະ "ສ້າງ" ການຈອງໃໝ່ໄດ້ເທົ່ານັ້ນ (ອ່ານການຈອງຂອງຄົນອື່ນບໍ່ໄດ້)
+//  - ກັນຈອງຊ້ຳ: ທຸກຄືນທີ່ຖືກຈອງ ມີເອກະສານ hotel_room_nights/{roomId}_{date} — ລູກຄ້າສ້າງທັບຂອງທີ່ມີແລ້ວບໍ່ໄດ້
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function userPath() { return /databases/$(database)/documents/hotel_users/$(request.auth.uid); }
+    function me() { return get(userPath()).data; }
+    function isStaff() { return signedIn() && exists(userPath()) && me().active == true; }
+    function role() { return me().role; }
+    function hasRole(roles) { return isStaff() && role() in roles; }
+    function isOwner() { return hasRole(['owner']); }
+    function isFrontDesk() { return hasRole(['owner', 'reception']); }
+    function anyStaff() { return hasRole(['owner', 'reception', 'housekeeping']); }
+
+    function str(v, max) { return v is string && v.size() <= max; }
+    function optStr(d, k, max) { return !(k in d) || str(d[k], max); }
+    function isDate(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function pathOf(coll, id) { return /databases/$(database)/documents/$(coll)/$(id); }
+
+    // ---------- ຜູ້ໃຊ້ ----------
+    match /hotel_users/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow update, delete: if isOwner();
+      // ຜູ້ໃຊ້ປ່ຽນລະຫັດຜ່ານເອງແລ້ວ → ປົດທຸງ "ຕ້ອງປ່ຽນລະຫັດ" ຂອງຕົນເອງໄດ້
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword', 'passwordChangedAt'])
+        && request.resource.data.mustChangePassword == false;
+      // owner ສ້າງບັນຊີພະນັກງານ / ຫຼື ຕັ້ງຄ່າຄັ້ງທຳອິດ (ຍັງບໍ່ມີ hotel_meta/setup)
+      allow create: if isOwner() || (
+        signedIn() && request.auth.uid == uid
+        && !exists(pathOf('hotel_meta', 'setup'))
+        && getAfter(pathOf('hotel_meta', 'setup')).data.ownerUid == uid
+        && request.resource.data.role == 'owner'
+        && request.resource.data.active == true
+      );
+    }
+
+    // ຊື່ຜູ້ໃຊ້ → email ຂອງ Firebase Auth (ອ່ານໄດ້ທີລະອັນ ເພື່ອເຂົ້າລະບົບ, ລາຍຊື່ທັງໝົດອ່ານບໍ່ໄດ້)
+    match /hotel_logins/{username} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow write: if isOwner();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && !exists(pathOf('hotel_meta', 'setup'))
+        && getAfter(pathOf('hotel_meta', 'setup')).data.ownerUid == request.auth.uid;
+    }
+
+    match /hotel_meta/{docId} {
+      allow get: if true;            // ໃຊ້ກວດວ່າຕັ້ງຄ່າຄັ້ງທຳອິດແລ້ວບໍ່
+      allow list: if isOwner();
+      allow create: if isOwner() || (docId == 'setup' && signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && existsAfter(userPath()));
+      allow update, delete: if isOwner();
+    }
+
+    // ---------- ຂໍ້ມູນສາທາລະນະ (ລູກຄ້າເບິ່ງໄດ້) ----------
+    match /hotel_rooms/{id} {
+      allow read: if true;
+      allow write: if hasRole(['owner', 'reception', 'housekeeping']);
+    }
+    match /hotel_activities/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+    match /hotel_info/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+    // ຮູບຄຸນນະພາບສູງ: 1 ຮູບ = 1 ເອກະສານ (ຫ້ອງ/ກິດຈະກຳ ເກັບພຽງ "fsimg:{id}")
+    match /hotel_images/{id} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if anyStaff()
+        && request.resource.data.keys().hasOnly(['data', 'createdAt'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 1000000
+        && request.resource.data.data.matches('^data:image/(jpeg|png|webp);base64,.*');
+      allow delete: if isOwner();
+    }
+    match /hotel_rate_plans/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // ---------- ຄືນທີ່ຖືກຈອງ (ກັນຈອງຊ້ຳ) ----------
+    // ບໍ່ມີຂໍ້ມູນສ່ວນຕົວ — ລູກຄ້າເບິ່ງໄດ້ວ່າຫ້ອງໃດວ່າງ
+    match /hotel_room_nights/{nightId} {
+      allow read: if true;
+      allow update, delete: if isFrontDesk();
+      allow create: if isFrontDesk() || (
+        // ລູກຄ້າຈອງອອນລາຍ: ຕ້ອງສ້າງພ້ອມການຈອງ pending ໃນ batch ດຽວກັນ ແລະ ວັນທີຢູ່ໃນຊ່ວງຂອງການຈອງ
+        nightId == request.resource.data.roomId + '_' + request.resource.data.date
+        && isDate(request.resource.data.date)
+        && existsAfter(pathOf('hotel_bookings', request.resource.data.bookingId))
+        && !exists(pathOf('hotel_bookings', request.resource.data.bookingId))
+        && getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.status == 'pending'
+        && getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.roomId == request.resource.data.roomId
+        && request.resource.data.date >= getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.checkIn
+        && request.resource.data.date < getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.checkOut
+      );
+    }
+
+    // ---------- ການຈອງ ----------
+    function validGuestBooking(d) {
+      return d.keys().hasOnly([
+          'id', 'publicToken', 'roomId', 'checkIn', 'checkOut', 'nights', 'roomPrice', 'nightlyRates',
+          'totalAmount', 'remainingAmount', 'discount', 'deposit', 'guestName', 'guestPhone',
+          'guestNationality', 'guestCount', 'passportNo', 'dob', 'email', 'address', 'notes',
+          'paymentMethod', 'status', 'bookingChannel', 'createdAt', 'checkedInAt', 'checkedOutAt',
+          'extraCharges', 'payments'])
+        && d.status == 'pending'
+        && d.bookingChannel == 'online'
+        && d.deposit == 0
+        && d.payments.size() == 0
+        && d.extraCharges.size() == 0
+        && d.totalAmount is number && d.totalAmount >= 0
+        && d.nights is int && d.nights >= 1 && d.nights <= 60
+        && isDate(d.checkIn) && isDate(d.checkOut) && d.checkIn < d.checkOut
+        && str(d.roomId, 20) && exists(pathOf('hotel_rooms', d.roomId))
+        && str(d.guestName, 120) && d.guestName.size() > 0
+        && str(d.guestPhone, 40) && d.guestPhone.size() > 0
+        && str(d.publicToken, 64) && d.publicToken.size() >= 12
+        && optStr(d, 'notes', 1000) && optStr(d, 'address', 300) && optStr(d, 'email', 120)
+        && optStr(d, 'passportNo', 40) && optStr(d, 'guestNationality', 60);
+    }
+
+    match /hotel_bookings/{id} {
+      allow read: if anyStaff();
+      allow update, delete: if isFrontDesk();
+      allow create: if isFrontDesk() || (request.resource.data.id == id && validGuestBooking(request.resource.data));
+    }
+
+    // ໜ້າຢືນຢັນການຈອງຂອງລູກຄ້າ — doc id = publicToken (ເດົາບໍ່ໄດ້). ອ່ານໄດ້ທີລະອັນ, ລາຍຊື່ອ່ານບໍ່ໄດ້
+    match /hotel_public_bookings/{token} {
+      allow get: if true;
+      allow list: if isFrontDesk();
+      allow create, delete: if isFrontDesk();
+      allow create: if request.resource.data.publicToken == token
+        && existsAfter(pathOf('hotel_bookings', request.resource.data.id))
+        && !exists(pathOf('hotel_bookings', request.resource.data.id))
+        && getAfter(pathOf('hotel_bookings', request.resource.data.id)).data.publicToken == token;
+      // ລູກຄ້າເຊັນຊື່ໄດ້ຢ່າງດຽວ
+      allow update: if isFrontDesk() || (
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['signatureDataUrl', 'signedAt', 'updatedAt'])
+        && (request.resource.data.signatureDataUrl == ''
+            || (request.resource.data.signatureDataUrl is string
+                && request.resource.data.signatureDataUrl.size() < 900000
+                && request.resource.data.signatureDataUrl.matches('^data:image/(png|jpeg|webp);base64,.*')))
+      );
+    }
+
+    // ---------- ຂາຍກິດຈະກຳ ----------
+    match /hotel_activity_sales/{id} {
+      allow read: if isFrontDesk();
+      allow update, delete: if isFrontDesk();
+      allow create: if isFrontDesk() || (
+        request.resource.data.id == id
+        && request.resource.data.keys().hasOnly([
+            'id', 'activityId', 'activityLabel', 'price', 'quantity', 'totalAmount', 'guestName',
+            'customerName', 'guestPhone', 'guestNationality', 'paymentMethod', 'date', 'notes',
+            'status', 'channel', 'createdAt'])
+        && request.resource.data.status == 'booked'
+        && request.resource.data.channel == 'online'
+        && exists(pathOf('hotel_activities', request.resource.data.activityId))
+        && request.resource.data.price == get(pathOf('hotel_activities', request.resource.data.activityId)).data.price
+        && request.resource.data.quantity is int && request.resource.data.quantity >= 1 && request.resource.data.quantity <= 50
+        && request.resource.data.totalAmount == request.resource.data.price * request.resource.data.quantity
+        && isDate(request.resource.data.date)
+        && str(request.resource.data.guestName, 120) && request.resource.data.guestName.size() > 0
+        && str(request.resource.data.guestPhone, 40) && request.resource.data.guestPhone.size() > 0
+        && optStr(request.resource.data, 'notes', 1000)
+      );
+    }
+
+    // ---------- ຂໍ້ມູນພາຍໃນ ----------
+    match /hotel_shift_closes/{id} {
+      allow read, write: if isFrontDesk();
+    }
+    match /hotel_expenses/{id} {
+      allow read, write: if isFrontDesk();
+    }
+    match /hotel_maintenance/{id} {
+      allow read, write: if anyStaff();
+    }
+
+    // ບັນທຶກການກະທຳ — ຂຽນໄດ້ສະເພາະຂອງຕົນເອງ, ແກ້/ລຶບບໍ່ໄດ້, ອ່ານໄດ້ສະເພາະເຈົ້າຂອງ
+    match /hotel_audit_log/{id} {
+      allow read: if isOwner();
+      allow create: if anyStaff() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ຕັ້ງຄ່າລັບ (Telegram bot token) — ອ່ານໄດ້ສະເພາະ owner/reception (ເພື່ອສົ່ງແຈ້ງເຕືອນ), ແກ້ໄດ້ສະເພາະ owner
+    match /hotel_private/{id} {
+      allow read: if isFrontDesk();
+      allow write: if isOwner();
+    }
+
+    // ທຸກຢ່າງອື່ນ: ປິດ
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

@@ -20,6 +20,7 @@ import CheckInModal from '../components/CheckInModal';
 import CheckOutModal from '../components/CheckOutModal';
 import CheckInRegistrationModal from '../components/CheckInRegistrationModal';
 import CashierShiftCloseModal from '../components/CashierShiftCloseModal';
+import GuestSelfEntryModal from '../components/GuestSelfEntryModal';
 
 const EXTRA_PRESETS = [
   { desc: 'ຕຽງເສີມ (Extra Bed)', descEn: 'Extra Bed', amount: 100000 },
@@ -28,6 +29,10 @@ const EXTRA_PRESETS = [
 ];
 
 const ROOM_TYPE_SHORT = {
+  single: 'Single',
+  double: 'Double',
+  twin: 'Twin',
+  triple: 'Triple',
   standard: 'Standard',
   superior: 'Superior',
   deluxe: 'Deluxe',
@@ -95,6 +100,7 @@ export default function CashierPage({ navigate }) {
   // Left view switch & filters
   const [leftTab, setLeftTab] = useState('rooms'); // 'rooms' | 'bills'
   const [viewDate, setViewDate] = useState(today);
+  const isToday = viewDate === today;
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchRoom, setSearchRoom] = useState('');
   const [billSearch, setBillSearch] = useState('');
@@ -106,10 +112,7 @@ export default function CashierPage({ navigate }) {
   });
   const [extraRoomIds, setExtraRoomIds] = useState([]);
   const [showMultiRoomPicker, setShowMultiRoomPicker] = useState(false);
-  const [forceBookingForm, setForceBookingForm] = useState(false);
-
-  // POS checkout fields
-  const [saleMode, setSaleMode] = useState('checkin'); // 'checkin' | 'booking'
+  // POS checkout fields (Daily walk-in room sale)
   const [checkInDate, setCheckInDate] = useState(today);
   const [checkOutDate, setCheckOutDate] = useState(tomorrow);
   const [guestName, setGuestName] = useState('');
@@ -122,7 +125,6 @@ export default function CashierPage({ navigate }) {
   const [guestCount, setGuestCount] = useState(2);
   const [channel, setChannel] = useState('walkin');
   const [discount, setDiscount] = useState('');
-  const [deposit, setDeposit] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const [cashReceived, setCashReceived] = useState('');
   const [extras, setExtras] = useState([]);
@@ -136,6 +138,7 @@ export default function CashierPage({ navigate }) {
   const [regTarget, setRegTarget] = useState(null);
   const [cancelTargetBooking, setCancelTargetBooking] = useState(null);
   const [showShiftCloseModal, setShowShiftCloseModal] = useState(false);
+  const [showCashierSelfEntry, setShowCashierSelfEntry] = useState(false);
   const [shiftRefresh, setRefreshShift] = useState(0);
 
   const closedShiftForDate = useMemo(() => {
@@ -225,11 +228,8 @@ export default function CashierPage({ navigate }) {
     ? isRoomAvailableForDates(selectedRoom.id, checkInDate, checkOutDate)
     : false;
 
-  const effectiveDeposit = saleMode === 'checkin'
-    ? grandTotal
-    : Math.min(grandTotal, Math.max(0, Number(deposit || 0)));
-  const dueNow = saleMode === 'checkin' ? grandTotal : effectiveDeposit;
-  const remainingLater = Math.max(0, grandTotal - dueNow);
+  const dueNow = grandTotal;
+  const remainingLater = 0;
 
   const cashReceivedNum = Number(cashReceived || 0);
   const changeDue = payMethod === 'cash' && cashReceivedNum > 0
@@ -256,12 +256,18 @@ export default function CashierPage({ navigate }) {
   };
 
   const handleSelectRoom = (entry) => {
+    if (showMultiRoomPicker && selectedRoom && entry.status === 'available' && entry.room.id !== selectedRoom.id) {
+      setExtraRoomIds(prev =>
+        prev.includes(entry.room.id) ? prev.filter(id => id !== entry.room.id) : [...prev, entry.room.id]
+      );
+      return;
+    }
     setSelectedRoomId(entry.room.id);
     setExtraRoomIds(prev => prev.filter(id => id !== entry.room.id));
-    setForceBookingForm(false);
-    if (entry.status === 'available' && viewDate >= today) {
-      setCheckInDate(viewDate);
-      setCheckOutDate(addDays(viewDate, nights));
+    if (entry.status === 'available') {
+      const base = isToday ? today : viewDate;
+      setCheckInDate(base);
+      setCheckOutDate(addDays(base, nights));
     }
   };
 
@@ -274,22 +280,24 @@ export default function CashierPage({ navigate }) {
     setEmail('');
     setAddress('');
     setDiscount('');
-    setDeposit('');
     setCashReceived('');
     setExtras([]);
     setNotes('');
     setExtraRoomIds([]);
     setShowMultiRoomPicker(false);
     setShowMoreOptions(false);
-    setForceBookingForm(false);
-    setCheckInDate(today);
-    setCheckOutDate(addDays(today, 1));
-    const nextAvail = rooms.find(r => !excluded.includes(r.id) && isRoomAvailableForDates(r.id, today, addDays(today, 1)));
+    setCheckInDate(viewDate);
+    setCheckOutDate(addDays(viewDate, 1));
+    const nextAvail = rooms.find(r => !excluded.includes(r.id) && isRoomAvailableForDates(r.id, viewDate, addDays(viewDate, 1)));
     if (nextAvail) setSelectedRoomId(nextAvail.id);
   };
 
   const handleCompleteSale = (e) => {
     e.preventDefault();
+    if (!isToday) {
+      toast(L('ບໍ່ສາມາດອອກບິນໃນວັນທີອື່ນໄດ້ — ແຄັດເຊຍອອກບິນໄດ້ສະເພາະມື້ນີ້ເທົ່ານັ້ນ', 'Cannot issue bill for other dates — Cashier checkout is for today only'), 'warning');
+      return;
+    }
     if (!selectedRoom) {
       toast(L('ກະລຸນາເລືອກຫ້ອງກ່ອນ', 'Please select a room first'), 'warning');
       return;
@@ -302,12 +310,12 @@ export default function CashierPage({ navigate }) {
       toast(L(`ຫ້ອງ ${selectedRoom.number} ບໍ່ວ່າງໃນວັນທີນີ້`, `Room ${selectedRoom.number} unavailable for these dates`), 'error');
       return;
     }
-    if (saleMode === 'checkin' && payMethod === 'cash' && cashReceived !== '' && cashReceivedNum < dueNow) {
+    if (payMethod === 'cash' && cashReceived !== '' && cashReceivedNum < dueNow) {
       toast(L('ເງິນສົດທີ່ຮັບມາຍັງບໍ່ພໍ', 'Cash received is less than total due'), 'warning');
       return;
     }
 
-    const isDirectCheckIn = saleMode === 'checkin';
+    const isDirectCheckIn = true;
     const isMulti = allSelectedRooms.length > 1;
     const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
     const groupRoomsMeta = isMulti
@@ -330,9 +338,7 @@ export default function CashierPage({ navigate }) {
       const rmExtras = idx === 0 ? validExtras.map(ex => ({ desc: ex.desc.trim(), amount: Number(ex.amount) })) : [];
       const rmExtrasSum = rmExtras.reduce((s, x) => s + Number(x.amount || 0), 0);
       const rmTotalWithExtras = rmNet + rmExtrasSum;
-      const rmDeposit = isDirectCheckIn
-        ? rmTotalWithExtras
-        : (idx === 0 ? Math.min(rmTotalWithExtras, dueNow) : 0);
+      const rmDeposit = rmTotalWithExtras;
 
       const b = createBooking({
         guestName: guestName.trim() || (isEn ? 'Walk-in Guest' : 'ແຂກ Walk-in'),
@@ -352,13 +358,13 @@ export default function CashierPage({ navigate }) {
         discount: rmDiscount,
         totalAmount: rmNet,
         deposit: rmDeposit,
-        remainingAmount: isDirectCheckIn ? 0 : Math.max(0, rmTotalWithExtras - rmDeposit),
+        remainingAmount: 0,
         paymentMethod: payMethod,
         bookedByStaff: currentUser?.name || (isEn ? 'Cashier' : 'ແຄັດເຊຍ'),
         bookingChannel: channel,
         notes: notes.trim(),
-        isDirectCheckIn,
-        status: isDirectCheckIn ? 'checked_in' : 'booked',
+        isDirectCheckIn: true,
+        status: 'checked_in',
         extraCharges: rmExtras,
         ...(isMulti ? {
           groupId,
@@ -366,7 +372,7 @@ export default function CashierPage({ navigate }) {
           groupTotalAmount: grandTotal,
           groupDiscount: discountNum,
           groupPaidAmount: dueNow,
-          groupRemainingAmount: isDirectCheckIn ? 0 : remainingLater,
+          groupRemainingAmount: 0,
         } : {}),
       });
       if (idx === 0) primaryCreated = b;
@@ -375,25 +381,20 @@ export default function CashierPage({ navigate }) {
     const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
     toast(
       isEn
-        ? `✅ ${isDirectCheckIn ? 'Sold' : 'Booked'} Room ${roomNumsStr} (${primaryCreated.id})`
-        : `✅ ${isDirectCheckIn ? 'ຂາຍຫ້ອງ' : 'ຈອງຫ້ອງ'} ${roomNumsStr} ສຳເລັດ!`,
+        ? `✅ Sold Room ${roomNumsStr} (${primaryCreated.id})`
+        : `✅ ຂາຍຫ້ອງ ${roomNumsStr} ສຳເລັດ!`,
       'success'
     );
 
-    if (saleMode === 'booking') {
-      // ຍືນຢັນການຈອງ: ເປີດໃບຢືນຢັນການຈອງ ແລະ ໃບລົງທະບຽນ A4 ພ້ອມລາຍເຊັນທັນທີ (ເພື່ອເຊັນ ແລະ ສົ່ງໃຫ້ແຂກ)
-      setRegTarget({ booking: primaryCreated, room: selectedRoom });
-    } else {
-      setReceiptModal({
-        booking: primaryCreated,
-        room: selectedRoom,
-        type: 'sale',
-        paidAmount: dueNow,
-        payMethod,
-        cashReceived: payMethod === 'cash' && cashReceivedNum > 0 ? cashReceivedNum : 0,
-        changeAmount: payMethod === 'cash' && cashReceivedNum > 0 ? Math.max(0, cashReceivedNum - dueNow) : 0,
-      });
-    }
+    setReceiptModal({
+      booking: primaryCreated,
+      room: selectedRoom,
+      type: 'sale',
+      paidAmount: dueNow,
+      payMethod,
+      cashReceived: payMethod === 'cash' && cashReceivedNum > 0 ? cashReceivedNum : 0,
+      changeAmount: payMethod === 'cash' && cashReceivedNum > 0 ? Math.max(0, cashReceivedNum - dueNow) : 0,
+    });
 
     resetPosForm(allSelectedRooms.map(r => r.id));
   };
@@ -419,7 +420,7 @@ export default function CashierPage({ navigate }) {
     });
   };
 
-  const showRoomStatusActions = selectedRoom && !forceBookingForm && selectedStatus !== 'available';
+  const showRoomStatusActions = selectedRoom && selectedStatus !== 'available';
 
   return (
     <div className="page-container">
@@ -455,18 +456,42 @@ export default function CashierPage({ navigate }) {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <input
-                type="date"
-                className="form-input"
-                style={{ width: 'auto', padding: '4px 9px', fontSize: '0.82rem' }}
-                value={viewDate}
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  setViewDate(e.target.value);
-                  setCheckInDate(e.target.value);
-                  setCheckOutDate(addDays(e.target.value, nights));
-                }}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{
+                    width: 'auto',
+                    padding: '4px 9px',
+                    fontSize: '0.82rem',
+                    border: isToday ? '1px solid var(--border)' : '2px solid #2563eb',
+                    background: isToday ? '#fff' : '#eff6ff',
+                    fontWeight: isToday ? 'normal' : 800,
+                  }}
+                  value={viewDate}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setViewDate(e.target.value);
+                    setCheckInDate(e.target.value);
+                    setCheckOutDate(addDays(e.target.value, nights));
+                  }}
+                />
+                {!isToday && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ fontWeight: 800, padding: '4px 9px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      setViewDate(today);
+                      setCheckInDate(today);
+                      setCheckOutDate(addDays(today, nights));
+                    }}
+                    title="ກັບໄປວັນທີມື້ນີ້ ເພື່ອຂາຍຫ້ອງ & ອອກບິນ"
+                  >
+                    ↩️ {L('ກັບໄປມື້ນີ້ (ຂາຍຫ້ອງ)', 'Today')}
+                  </button>
+                )}
+              </div>
               <span style={{
                 padding: '4px 10px',
                 borderRadius: '8px',
@@ -526,10 +551,10 @@ export default function CashierPage({ navigate }) {
 
           {leftTab === 'rooms' ? (
             <>
-              {/* Friendly Staff Quick Guide Banner */}
+              {/* Staff Guide / Vacancy Mode Banner */}
               <div style={{
-                background: '#f0fdf4',
-                border: '1px solid #86efac',
+                background: isToday ? '#f0fdf4' : '#eff6ff',
+                border: isToday ? '1px solid #86efac' : '1.5px solid #93c5fd',
                 borderRadius: '8px',
                 padding: '7px 12px',
                 marginBottom: '10px',
@@ -539,17 +564,39 @@ export default function CashierPage({ navigate }) {
                 flexWrap: 'wrap',
                 gap: '8px',
                 fontSize: '0.8rem',
-                color: '#166534',
+                color: isToday ? '#166534' : '#1e40af',
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '1.1rem' }}>💡</span>
-                  <strong style={{ color: '#14532d' }}>{L('ວິທີຂາຍງ່າຍໆ 3 ຂັ້ນຕອນ:', '3 Simple Steps:')}</strong>
-                  <span>{L('① ກົດເລືອກຫ້ອງສີຂຽວ', '① Click Green Room')}</span>
-                  <span>➜</span>
-                  <span>{L('② ປ້ອນຊື່ລູກຄ້າ (ເບື້ອງຂວາ)', '② Enter Guest Name')}</span>
-                  <span>➜</span>
-                  <span>{L('③ ກົດປຸ່ມໃຫຍ່ສີຂຽວຮັບເງິນ & ປິ່ນບິນ!', '③ Click Green Button to Pay & Print!')}</span>
-                </div>
+                {isToday ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '1.1rem' }}>💡</span>
+                    <strong style={{ color: '#14532d' }}>{L('ວິທີຂາຍງ່າຍໆ 3 ຂັ້ນຕອນ:', '3 Simple Steps:')}</strong>
+                    <span>{L('① ກົດເລືອກຫ້ອງສີຂຽວ', '① Click Green Room')}</span>
+                    <span>➜</span>
+                    <span>{L('② ປ້ອນຊື່ລູກຄ້າ (ເບື້ອງຂວາ)', '② Enter Guest Name')}</span>
+                    <span>➜</span>
+                    <span>{L('③ ກົດປຸ່ມໃຫຍ່ສີຂຽວຮັບເງິນ & ປິ່ນບິນ!', '③ Click Green Button to Pay & Print!')}</span>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', width: '100%', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '1.1rem' }}>🔍</span>
+                      <strong>{L(`ກຳລັງເບິ່ງສະຖານະຫ້ອງວ່າງວັນທີ: ${formatDate(viewDate)}`, `Viewing Room Vacancy for: ${formatDate(viewDate)}`)}</strong>
+                      <span style={{ fontSize: '0.74rem', opacity: 0.9 }}>({L('ກົດເບິ່ງຫ້ອງວ່າງໄດ້ — ບໍ່ສາມາດອອກບິນລ່ວງໜ້າໄດ້', 'Vacancy check only — cannot issue bills for other dates')})</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-xs"
+                      style={{ fontWeight: 800 }}
+                      onClick={() => {
+                        setViewDate(today);
+                        setCheckInDate(today);
+                        setCheckOutDate(addDays(today, nights));
+                      }}
+                    >
+                      ↩️ {L('ກັບໄປຂາຍຫ້ອງມື້ນີ້', 'Back to Today')}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Slim Status Pills + Search */}
@@ -592,6 +639,7 @@ export default function CashierPage({ navigate }) {
                 {filteredRoomEntries.map((entry) => {
                   const { room, status, booking } = entry;
                   const isSelected = selectedRoom?.id === room.id;
+                  const isExtra = extraRoomIds.includes(room.id);
                   const statusColor = status === 'available'
                     ? '#16a34a'
                     : status === 'occupied'
@@ -605,13 +653,15 @@ export default function CashierPage({ navigate }) {
                             : '#64748b';
                   const tileBg = isSelected
                     ? '#ecfdf5'
-                    : status === 'available'
-                      ? '#ffffff'
-                      : status === 'occupied'
-                        ? '#fef2f2'
-                        : status === 'booked'
-                          ? '#eff6ff'
-                          : '#f8fafc';
+                    : isExtra
+                      ? '#eff6ff'
+                      : status === 'available'
+                        ? '#ffffff'
+                        : status === 'occupied'
+                          ? '#fef2f2'
+                          : status === 'booked'
+                            ? '#eff6ff'
+                            : '#f8fafc';
 
                   return (
                     <div
@@ -620,14 +670,20 @@ export default function CashierPage({ navigate }) {
                       style={{
                         borderRadius: '10px',
                         borderStyle: 'solid',
-                        borderWidth: isSelected ? '3px 2px 2px 2px' : '3px 1px 1px 1px',
+                        borderWidth: isSelected || isExtra ? '3px 2px 2px 2px' : '3px 1px 1px 1px',
                         borderColor: isSelected
                           ? `${statusColor} #183D2D #183D2D #183D2D`
-                          : `${statusColor} ${statusColor}33 ${statusColor}33 ${statusColor}33`,
+                          : isExtra
+                            ? '#2563eb'
+                            : `${statusColor} ${statusColor}33 ${statusColor}33 ${statusColor}33`,
                         background: tileBg,
                         padding: '8px 10px',
                         cursor: 'pointer',
-                        boxShadow: isSelected ? '0 0 0 2px rgba(24, 61, 45, 0.2)' : 'none',
+                        boxShadow: isSelected
+                          ? '0 0 0 2px rgba(24, 61, 45, 0.2)'
+                          : isExtra
+                            ? '0 0 0 2px rgba(37, 99, 235, 0.2)'
+                            : 'none',
                         transition: 'transform 0.1s ease',
                       }}
                     >
@@ -635,9 +691,16 @@ export default function CashierPage({ navigate }) {
                         <span style={{ fontWeight: 800, fontSize: '1.02rem', color: 'var(--text-primary)' }}>
                           {room.number}
                         </span>
-                        <span style={{ fontSize: '0.78rem' }} title={isEn ? STATUS_LABELS_EN[status] : STATUS_LABELS[status]}>
-                          {STATUS_EMOJI[status]}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          {isExtra && (
+                            <span style={{ fontSize: '0.66rem', background: '#2563eb', color: '#fff', borderRadius: '4px', padding: '1px 4px', fontWeight: 800 }}>
+                              Group
+                            </span>
+                          )}
+                          <span style={{ fontSize: '0.78rem' }} title={isEn ? STATUS_LABELS_EN[status] : STATUS_LABELS[status]}>
+                            {STATUS_EMOJI[status]}
+                          </span>
+                        </div>
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '1px' }}>
                         {ROOM_TYPE_SHORT[room.type] || room.type}
@@ -821,14 +884,29 @@ export default function CashierPage({ navigate }) {
                   </div>
 
                   {selectedStatus === 'occupied' && (
-                    <button
-                      type="button"
-                      className="btn btn-warning btn-lg"
-                      style={{ width: '100%', fontWeight: 800 }}
-                      onClick={() => setCheckOutTarget({ booking: selectedBooking, room: selectedRoom })}
-                    >
-                      🚪 {L('ກົດ Check-out', 'Check-out Room')}
-                    </button>
+                    isToday ? (
+                      <button
+                        type="button"
+                        className="btn btn-warning btn-lg"
+                        style={{ width: '100%', fontWeight: 800 }}
+                        onClick={() => setCheckOutTarget({ booking: selectedBooking, room: selectedRoom })}
+                      >
+                        🚪 {L('ກົດ Check-out', 'Check-out Room')}
+                      </button>
+                    ) : (
+                      <div style={{
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: '8px',
+                        padding: '8px 10px',
+                        fontSize: '0.76rem',
+                        color: '#1e40af',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                      }}>
+                        ℹ️ {L('ຫ້ອງນີ້ກຳລັງພັກຢູ່ (ກົດ Check-out ໄດ້ສະເພາະມື້ Check-out ຕົວຈິງ)', 'Room is occupied (Check-out available on actual day)')}
+                      </div>
+                    )
                   )}
 
                   {selectedStatus === 'booked' && (
@@ -844,14 +922,16 @@ export default function CashierPage({ navigate }) {
                           : L('ເປີດໃບຢືນຢັນການຈອງ & ລາຍເຊັນ (ສົ່ງໃຫ້ແຂກ)', 'Open Booking Confirmation & Sign (Send to Guest)')}
                       </button>
 
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-lg"
-                        style={{ width: '100%', fontWeight: 800 }}
-                        onClick={() => setCheckInTarget({ booking: selectedBooking, room: selectedRoom })}
-                      >
-                        🛎️ {L('Check-in ຮັບຫ້ອງ & ພິມໃບບິນ', 'Check-in & Receipt')}
-                      </button>
+                      {isToday && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-lg"
+                          style={{ width: '100%', fontWeight: 800 }}
+                          onClick={() => setCheckInTarget({ booking: selectedBooking, room: selectedRoom })}
+                        >
+                          🛎️ {L('Check-in ຮັບຫ້ອງ & ພິມໃບບິນ', 'Check-in & Receipt')}
+                        </button>
+                      )}
                     </>
                   )}
 
@@ -859,13 +939,18 @@ export default function CashierPage({ navigate }) {
                     <button
                       type="button"
                       className="btn btn-success btn-lg"
-                      style={{ width: '100%', fontWeight: 800 }}
+                      style={{
+                        width: '100%',
+                        fontWeight: 800,
+                        background: '#15803d',
+                        boxShadow: '0 4px 12px rgba(21, 128, 61, 0.3)',
+                      }}
                       onClick={() => {
                         confirmBooking(selectedBooking.id);
-                        toast(`✅ ${L('ຢືນຢັນແລ້ວ', 'Confirmed')} (${selectedBooking.id})`, 'success');
+                        toast(`✅ ${L(`ຢືນຢັນຮັບເງິນ ແລະ ຈອງຫ້ອງ ${selectedRoom?.number} ສຳເລັດ!`, `Payment confirmed for Room ${selectedRoom?.number}!`)}`, 'success');
                       }}
                     >
-                      ✅ {L('ຢືນຢັນການຈອງ', 'Confirm Booking')}
+                      ✅ {L('ຮັບເງິນແລ້ວ (ຢືນຢັນການຈອງ)', 'Payment Received (Confirm Booking)')}
                     </button>
                   )}
 
@@ -891,100 +976,173 @@ export default function CashierPage({ navigate }) {
                     </button>
                   )}
 
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  {selectedStatus === 'booked' && (
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ flex: 1, border: '1px solid var(--border)' }}
-                      onClick={() => {
-                        setForceBookingForm(true);
-                        setSaleMode('booking');
-                        const nextFree = selectedBooking.checkOut > today ? selectedBooking.checkOut : tomorrow;
-                        setCheckInDate(nextFree);
-                        setCheckOutDate(addDays(nextFree, 1));
-                      }}
+                      className="btn btn-danger btn-sm"
+                      style={{ width: '100%', marginTop: '4px' }}
+                      onClick={() => setCancelTargetBooking(selectedBooking)}
                     >
-                      ➕ {L('ຈອງວັນຕໍ່ໄປ', 'Book Next Dates')}
+                      ✕ {L('ຍົກເລີກການຈອງ', 'Cancel Booking')}
                     </button>
-                    {selectedStatus === 'booked' && (
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => setCancelTargetBooking(selectedBooking)}
-                      >
-                        ✕ {L('ຍົກເລີກ', 'Cancel')}
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </>
               ) : null}
             </div>
-          ) : (
-                        /* CASE B: Easy 3-Step Guided POS Form */
-            <form onSubmit={handleCompleteSale} style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {forceBookingForm && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ alignSelf: 'flex-start', padding: '2px 8px' }}
-                  onClick={() => setForceBookingForm(false)}
-                >
-                  ← {L('ກັບໄປເບິ່ງຂໍ້ມູນແຂກປັດຈຸບັນ', 'Back to current stay')}
-                </button>
-              )}
+          ) : !isToday ? (
+            /* CASE C: View Room Vacancy Only (Cannot Issue Bill for Non-Today Dates) */
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {/* Notice Banner */}
+              <div style={{
+                background: '#eff6ff',
+                border: '1.5px solid #93c5fd',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '1.1rem' }}>🔍</span>
+                    <strong style={{ fontSize: '0.86rem', color: '#1e40af' }}>
+                      {L(`ໂໝດກວດເບິ່ງຫ້ອງວ່າງ (${formatDate(viewDate)})`, `Room Vacancy Mode (${formatDate(viewDate)})`)}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-xs"
+                    style={{ fontWeight: 800, padding: '3px 8px' }}
+                    onClick={() => {
+                      setViewDate(today);
+                      setCheckInDate(today);
+                      setCheckOutDate(addDays(today, 1));
+                    }}
+                  >
+                    ↩️ {L('ກັບໄປມື້ນີ້ (ຂາຍຫ້ອງ)', 'Back to Today')}
+                  </button>
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#1e3a8a', lineHeight: 1.45 }}>
+                  ℹ️ {L(
+                    'ທ່ານກຳລັງເບິ່ງສະຖານະຫ້ອງວ່າງລ່ວງໜ້າ. ໃນໂໝດນີ້ສາມາດກົດເບິ່ງຫ້ອງວ່າງໄດ້ ແຕ່ບໍ່ສາມາດອອກບິນໄດ້ (ແຄັດເຊຍອອກບິນໄດ້ສະເພາະວັນທີມື້ນີ້).',
+                    'You are viewing room availability for another date. You can view vacancy, but cannot issue bills (Cashier sales are for today only).'
+                  )}
+                </div>
+              </div>
 
-              {/* Mode Selection: Walk-in vs Advance Booking */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              {/* Vacancy Card */}
+              <div style={{
+                background: '#ecfdf5',
+                border: '1px solid #86efac',
+                borderRadius: '10px',
+                padding: '14px',
+                textAlign: 'center',
+              }}>
+                <div style={{ fontSize: '2rem', marginBottom: '2px' }}>🟢</div>
+                <div style={{ fontSize: '1.12rem', fontWeight: 900, color: '#14532d' }}>
+                  {L(`ຫ້ອງ ${selectedRoom?.number} ວ່າງພ້ອມຂາຍ`, `Room ${selectedRoom?.number} Available`)}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: '#15803d', marginTop: '2px', fontWeight: 700 }}>
+                  📅 {L(`ວັນທີ: ${formatDate(viewDate)}`, `Date: ${formatDate(viewDate)}`)}
+                </div>
+              </div>
+
+              {/* Room Specifications Table */}
+              <div style={{
+                background: '#f8fafc',
+                border: '1px solid var(--border)',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                fontSize: '0.84rem',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px dashed var(--border)', paddingBottom: '6px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>{L('ປະເພດຫ້ອງ:', 'Room Type:')}</span>
+                  <strong>{ROOM_TYPES[selectedRoom?.type] || selectedRoom?.type}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px dashed var(--border)', paddingBottom: '6px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>{L('ລາຄາມາດຕະຖານ:', 'Standard Price:')}</span>
+                  <strong style={{ color: '#b45309' }}>{formatCurrency(selectedRoom?.price || 0)} / {L('ຄືນ', 'night')}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>{L('ສະຖານະໃນວັນທີນີ້:', 'Status on Date:')}</span>
+                  <strong style={{ color: '#16a34a' }}>✅ {L('ວ່າງ (Available)', 'Available')}</strong>
+                </div>
+              </div>
+
+              {/* Blocked Billing Alert */}
+              <div style={{
+                background: '#fff1f2',
+                border: '1px solid #fecdd3',
+                borderRadius: '10px',
+                padding: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: '#9f1239',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+              }}>
+                <span style={{ fontSize: '1.2rem' }}>🚫</span>
+                <div>
+                  <div>{L('ບໍ່ສາມາດອອກບິນໃນວັນທີນີ້ໄດ້', 'Cannot issue bill on this date')}</div>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 500, color: '#be123c', marginTop: '2px' }}>
+                    {L('ແຄັດເຊຍສາມາດຂາຍຫ້ອງ ແລະ ອອກໃບບິນໄດ້ສະເພາະວັນທີມື້ນີ້ເທົ່ານັ້ນ.', 'Cashier can only sell rooms and issue bills for today.')}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
                 <button
                   type="button"
-                  onClick={() => setSaleMode('checkin')}
-                  style={{
-                    padding: '10px 8px',
-                    borderRadius: '10px',
-                    border: saleMode === 'checkin' ? '2px solid #16a34a' : '1px solid var(--border)',
-                    background: saleMode === 'checkin' ? '#dcfce7' : '#fff',
-                    color: saleMode === 'checkin' ? '#14532d' : 'var(--text-secondary)',
-                    fontWeight: 800,
-                    fontSize: '0.84rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '2px',
-                    boxShadow: saleMode === 'checkin' ? '0 2px 8px rgba(22, 163, 74, 0.2)' : 'none',
-                    transition: 'all 0.2s ease',
+                  className="btn btn-success btn-lg"
+                  style={{ width: '100%', fontWeight: 800 }}
+                  onClick={() => {
+                    setViewDate(today);
+                    setCheckInDate(today);
+                    setCheckOutDate(addDays(today, 1));
                   }}
                 >
-                  <span style={{ fontSize: '0.92rem' }}>⚡ {L('ເຂົ້າພັກເລີຍ', 'Check-in Now')}</span>
-                  <span style={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.85 }}>
-                    {L('(ແຂກ Walk-in ມາຮອດມື້ນີ້)', '(Guest arrived today)')}
-                  </span>
+                  ↩️ {L('ກັບໄປຂາຍຫ້ອງມື້ນີ້ (ອອກບິນໄດ້)', 'Back to Today to Sell & Bill')}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSaleMode('booking')}
-                  style={{
-                    padding: '10px 8px',
-                    borderRadius: '10px',
-                    border: saleMode === 'booking' ? '2px solid #2563eb' : '1px solid var(--border)',
-                    background: saleMode === 'booking' ? '#dbeafe' : '#fff',
-                    color: saleMode === 'booking' ? '#1e3a8a' : 'var(--text-secondary)',
-                    fontWeight: 800,
-                    fontSize: '0.84rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '2px',
-                    boxShadow: saleMode === 'booking' ? '0 2px 8px rgba(37, 99, 235, 0.2)' : 'none',
-                    transition: 'all 0.2s ease',
-                  }}
-                >
-                  <span style={{ fontSize: '0.92rem' }}>📝 {L('ຈອງລ່ວງໜ້າ', 'Advance Booking')}</span>
-                  <span style={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.85 }}>
-                    {L('(ຈອງວັນໜ້າ / ໂທຈອງ)', '(Future dates / Phone)')}
-                  </span>
-                </button>
+                {navigate && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: '100%', fontWeight: 700 }}
+                    onClick={() => navigate('booking')}
+                  >
+                    📋 {L('ໄປໜ້າຕາຕະລາງຈອງ (Sheet 1..31)', 'Go to Booking Sheet')}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* CASE B: Easy 3-Step Guided POS Form (Daily Room Sale - Today Only) */
+            <form onSubmit={handleCompleteSale} style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {/* Daily Walk-in Room Sale Header Badge */}
+              <div style={{
+                padding: '8px 12px',
+                background: '#ecfdf5',
+                border: '1px solid #86efac',
+                borderRadius: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                color: '#15803d',
+                fontWeight: 800,
+                fontSize: '0.84rem',
+              }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>⚡</span>
+                  <span>{L('ຂາຍຫ້ອງລາຍວັນ (Walk-in ເຂົ້າພັກເລີຍ)', 'Daily Room Sale (Check-in Now)')}</span>
+                </span>
+                <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '6px' }}>
+                  {L('ຕັດຫ້ອງ & ອອກບິນທັນທີ', 'Instant Stay & Receipt')}
+                </span>
               </div>
 
               {/* STEP 1: DATES & NIGHTS */}
@@ -1014,19 +1172,15 @@ export default function CashierPage({ navigate }) {
                 <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px', alignItems: 'center' }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: '3px', fontWeight: 600 }}>
-                      📅 {L('ວັນເຂົ້າພັກ:', 'Check-in:')}
+                      📅 {L('ວັນເຂົ້າພັກ (ມື້ນີ້):', 'Check-in (Today):')}
                     </label>
                     <input
                       type="date"
                       className="form-input"
-                      style={{ padding: '6px 8px', fontSize: '0.84rem', fontWeight: 600 }}
+                      style={{ padding: '6px 8px', fontSize: '0.84rem', fontWeight: 700, background: '#f1f5f9', cursor: 'default' }}
                       value={checkInDate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (!val) return;
-                        setCheckInDate(val);
-                        setCheckOutDate(addDays(val, nights));
-                      }}
+                      readOnly
+                      title={L('ວັນທີເຂົ້າພັກກຳນົດເປັນມື້ນີ້ (Walk-in)', 'Check-in is set to today')}
                     />
                   </div>
 
@@ -1073,11 +1227,23 @@ export default function CashierPage({ navigate }) {
                   </span>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-xs"
-                    style={{ fontSize: '0.7rem', color: 'var(--primary)', padding: '2px 6px', fontWeight: 700 }}
+                    className="btn btn-sm"
+                    style={{
+                      fontSize: '0.74rem',
+                      color: showMultiRoomPicker || extraRoomIds.length > 0 ? '#1e40af' : '#166534',
+                      background: showMultiRoomPicker || extraRoomIds.length > 0 ? '#eff6ff' : '#f0fdf4',
+                      border: showMultiRoomPicker || extraRoomIds.length > 0 ? '1.5px solid #93c5fd' : '1px solid #86efac',
+                      padding: '3px 8px',
+                      fontWeight: 800,
+                      borderRadius: '6px',
+                    }}
                     onClick={() => setShowMultiRoomPicker(v => !v)}
                   >
-                    {showMultiRoomPicker ? L('▴ ປິດເລືອກຫຼາຍຫ້ອງ', '▴ Close') : L('➕ ເລືອກຫຼາຍຫ້ອງ (ກຸ່ມ)', '➕ Multi-room')}
+                    {showMultiRoomPicker
+                      ? L('▴ ປິດເລືອກຫຼາຍຫ້ອງ', '▴ Close')
+                      : (extraRoomIds.length > 0
+                          ? L(`🏨 ເລືອກແລ້ວ ${extraRoomIds.length + 1} ຫ້ອງ`, `🏨 Selected ${extraRoomIds.length + 1} rooms`)
+                          : L('🏨 ➕ ເລືອກຫຼາຍຫ້ອງ (ກຸ່ມ)', '🏨 ➕ Multi-room'))}
                   </button>
                 </div>
 
@@ -1123,14 +1289,38 @@ export default function CashierPage({ navigate }) {
                 borderRadius: '10px',
                 padding: '10px 12px',
               }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--primary)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{
-                    background: '#183D2D', color: '#fff',
-                    width: '18px', height: '18px', borderRadius: '50%',
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '0.7rem', fontWeight: 800,
-                  }}>2</span>
-                  <span>{L('ຂໍ້ມູນລູກຄ້າ (Guest Info)', 'Guest Info')}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{
+                      background: '#183D2D', color: '#fff',
+                      width: '18px', height: '18px', borderRadius: '50%',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: '0.7rem', fontWeight: 800,
+                    }}>2</span>
+                    <span>{L('ຂໍ້ມູນລູກຄ້າ (Guest Info)', 'Guest Info')}</span>
+                  </div>
+                  {selectedRoom && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{
+                        background: 'linear-gradient(135deg, #1d4ed8, #2563eb)',
+                        color: '#fff',
+                        fontWeight: 800,
+                        fontSize: '0.72rem',
+                        padding: '3px 8px',
+                        border: 'none',
+                        borderRadius: '6px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        boxShadow: '0 2px 4px rgba(37,99,235,0.25)',
+                      }}
+                      onClick={() => setShowCashierSelfEntry(true)}
+                    >
+                      📱 {L('ໃຫ້ລູກຄ້າສະແກນ QR', 'Guest QR Entry')}
+                    </button>
+                  )}
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px', marginBottom: '8px' }}>
@@ -1337,34 +1527,6 @@ export default function CashierPage({ navigate }) {
                   <span>{L('ຊຳລະເງິນ & ປິ່ນບິນ (Payment)', 'Payment')}</span>
                 </div>
 
-                {/* Deposit Line ONLY when Booking mode */}
-                {saleMode === 'booking' && (
-                  <div style={{ background: '#eff6ff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #bfdbfe', marginBottom: '8px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#1e3a8a' }}>
-                        💰 {L('ຄ່າມັດຈຳ (Deposit):', 'Deposit Amount:')}
-                      </span>
-                      <span style={{ fontSize: '0.72rem', color: '#1e3a8a' }}>
-                        {L(`ຍອດລວມທັງໝົດ: ${formatCurrency(grandTotal)}`, `Total: ${formatCurrency(grandTotal)}`)}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                      <input
-                        className="form-input"
-                        type="number"
-                        min="0"
-                        style={{ padding: '5px 8px', fontSize: '0.86rem', flex: 1, fontWeight: 700 }}
-                        placeholder="0"
-                        value={deposit}
-                        onChange={(e) => setDeposit(e.target.value)}
-                      />
-                      <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: '0.72rem', padding: '4px 7px' }} onClick={() => setDeposit('0')}>0%</button>
-                      <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: '0.72rem', padding: '4px 7px' }} onClick={() => setDeposit(String(Math.round(grandTotal * 0.5)))}>50%</button>
-                      <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: '0.72rem', padding: '4px 7px' }} onClick={() => setDeposit(String(grandTotal))}>100%</button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Payment Method 4 Buttons */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px', marginBottom: '8px' }}>
                   {PAYMENT_OPTIONS.map(m => (
@@ -1441,9 +1603,7 @@ export default function CashierPage({ navigate }) {
               <div style={{ borderTop: '2px solid var(--border)', paddingTop: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '8px' }}>
                   <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    {saleMode === 'booking'
-                      ? L(`ຍອດຊຳລະຕອນນີ້:`, `Due Now:`)
-                      : L('ຍອດຕ້ອງຊຳລະ:', 'Total Due:')}
+                    {L('ຍອດຕ້ອງຊຳລະ:', 'Total Due:')}
                   </span>
                   <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#183D2D' }}>
                     {formatCurrency(dueNow)}
@@ -1453,16 +1613,14 @@ export default function CashierPage({ navigate }) {
                 <button
                   type="submit"
                   disabled={!selectedRoom || !isSelectedRoomAvailable}
-                  className={`btn btn-lg ${saleMode === 'checkin' ? 'btn-success' : 'btn-primary'}`}
+                  className="btn btn-lg btn-success"
                   style={{
                     width: '100%',
                     padding: '13px',
                     fontSize: '1.05rem',
                     fontWeight: 900,
                     borderRadius: '10px',
-                    boxShadow: saleMode === 'checkin'
-                      ? '0 4px 14px rgba(22, 163, 74, 0.35)'
-                      : '0 4px 14px rgba(37, 99, 235, 0.35)',
+                    boxShadow: '0 4px 14px rgba(22, 163, 74, 0.35)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -1471,14 +1629,10 @@ export default function CashierPage({ navigate }) {
                   }}
                 >
                   <span>
-                    {saleMode === 'checkin'
-                      ? `🟢 ${L('ຂາຍຫ້ອງເຂົ້າພັກເລີຍ & ປິ່ນໃບບິນ', 'Check-in Now & Print Bill')}`
-                      : `🔵 ${L('ຢືນຢັນການຈອງ & ປິ່ນໃບບິນ', 'Save Booking & Print Bill')}`}
+                    🟢 {L('ຂາຍຫ້ອງເຂົ້າພັກເລີຍ & ປິ່ນໃບບິນ', 'Check-in Now & Print Bill')}
                   </span>
                   <span style={{ fontSize: '0.72rem', fontWeight: 500, opacity: 0.9 }}>
-                    {saleMode === 'checkin'
-                      ? L(`(ຮັບເງິນ ${formatCurrency(dueNow)} + ອອກໃບບິນຮັບເງິນທັນທີ)`, `(Collect ${formatCurrency(dueNow)} + Print Receipt)`)
-                      : L(`(ບັນທຶກການຈອງ + ພິມໃບບິນມັດຈຳ/ຈອງ)`, `(Save Booking + Print Confirmation)`)}
+                    {L(`(ຮັບເງິນ ${formatCurrency(dueNow)} + ອອກໃບບິນຮັບເງິນທັນທີ)`, `(Collect ${formatCurrency(dueNow)} + Print Receipt)`)}
                   </span>
                 </button>
               </div>
@@ -1576,6 +1730,22 @@ export default function CashierPage({ navigate }) {
           viewDate={viewDate}
           onShiftClosed={() => setRefreshShift(c => c + 1)}
           onClose={() => setShowShiftCloseModal(false)}
+        />
+      )}
+
+      {showCashierSelfEntry && selectedRoom && (
+        <GuestSelfEntryModal
+          room={selectedRoom}
+          allRooms={allSelectedRooms}
+          checkIn={checkInDate}
+          checkOut={checkOutDate}
+          nights={nights}
+          totalAmount={dueNow}
+          onClose={() => setShowCashierSelfEntry(false)}
+          onBookingCreated={(newBk) => {
+            setShowCashierSelfEntry(false);
+            toast(L('ບັນທຶກການຈອງສຳເລັດ (ລໍຖ້າລູກຄ້າໂອນເງິນ)', 'Booking recorded (pending payment)'), 'info');
+          }}
         />
       )}
     </div>

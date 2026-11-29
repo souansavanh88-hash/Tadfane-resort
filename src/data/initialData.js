@@ -36,12 +36,32 @@ export const STATUS_EMOJI = {
 };
 
 export const ROOM_TYPES = {
+  single: 'ຫ້ອງ Single',
+  double: 'ຫ້ອງ Double',
+  twin: 'ຫ້ອງ Twin',
+  triple: 'ຫ້ອງ Triple',
+  family: 'ຫ້ອງ Family',
+};
+
+// ຄຳອະທິບາຍປະເພດຫ້ອງ (ໃຊ້ໃນ dropdown ເລືອກປະເພດ)
+export const ROOM_TYPE_DESCRIPTIONS = {
+  single: 'Single Room — ຫ້ອງພັກ 1 ຄົນ',
+  double: 'Double Room — ຫ້ອງຕຽງໃຫຍ່ 1 ຕຽງ ສຳລັບ 2 ຄົນ',
+  twin: 'Twin Room — ຫ້ອງຕຽງແຍກ 2 ຕຽງ',
+  triple: 'Triple Room — ຫ້ອງພັກ 3 ຄົນ',
+  family: 'Family Room — ຫ້ອງພັກຄອບຄົວ',
+};
+
+// ປະເພດເກົ່າ — ເກັບໄວ້ເພື່ອໃຫ້ຂໍ້ມູນຫ້ອງເກົ່າຍັງສະແດງຊື່ໄດ້ (ບໍ່ສະແດງໃນ dropdown)
+export const LEGACY_ROOM_TYPES = {
   standard: 'ຫ້ອງ Standard',
   superior: 'ຫ້ອງ Superior',
   deluxe: 'ຫ້ອງ Deluxe',
   suite: 'ຫ້ອງ Suite',
-  family: 'ຫ້ອງ Family',
 };
+Object.entries(LEGACY_ROOM_TYPES).forEach(([k, v]) => {
+  Object.defineProperty(ROOM_TYPES, k, { value: v, enumerable: false });
+});
 
 export const PAYMENT_METHODS = {
   cash: 'ເງິນສົດ',
@@ -277,6 +297,7 @@ export const initialActivities = [
     customDescriptionTh: `หลีกหนีความวุ่นวาย แล้วมาปล่อยใจไปกับห้องพักท่ามกลางผืนป่าธรรมชาติอันอุดมสมบูรณ์ที่ตาดฟาน สัมผัสความเงียบสงบและรับอากาศบริสุทธิ์ในบริเวณที่ราบสูงโบลาเวน`,
     customDescriptionEn: `Escape the bustle and immerse yourself in our sanctuary nestled within the lush rainforest of Tad Fane.`,
     customDescriptionVi: `Tránh xa sự ồn ào náo nhiệt để thả hồn vào không gian nghỉ dưỡng giữa đại ngàn xanh mướt tại Tad Fane.`,
+    customDescriptionKo: `복잡한 일상에서 벗어나 탓판의 울창한 원시림과 볼라벤 고원의 맑은 공기 속에서 온전한 휴식을 누려 보세요.`,
   },
   { id: 'zipline', label: 'ສະລິງ (Zipline)', emoji: '🪂', price: 120000, descKey: 'desc_zipline', images: [] },
   { id: 'rafting', label: 'ລ່ອງແກງ (Rafting)', emoji: '🚣', price: 180000, descKey: 'desc_rafting', images: [] },

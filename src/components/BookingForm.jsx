@@ -7,12 +7,15 @@ import {
 } from '../data/initialData';
 import PrintReceipt from './PrintReceipt';
 import CheckInRegistrationModal from './CheckInRegistrationModal';
+import GuestSelfEntryModal from './GuestSelfEntryModal';
 
 export default function BookingForm({
   preselectedRoom,
+  preselectedRooms = [],
   defaultCheckIn,
   initialDirectCheckIn = false,
   bookingToEdit = null,
+  initialMultiRoom = false,
   onClose,
   onBack,
 }) {
@@ -25,9 +28,20 @@ export default function BookingForm({
   const initialCheckIn = bookingToEdit?.checkIn || defaultCheckIn || today;
   const initialCheckOut = bookingToEdit?.checkOut || addDays(initialCheckIn, 1);
 
-  const [isDirectCheckIn, setIsDirectCheckIn] = useState(
-    isEditing ? bookingToEdit.status === 'checked_in' : initialDirectCheckIn
-  );
+  const [bookingMode, setBookingMode] = useState(() => {
+    if (isEditing) {
+      if (bookingToEdit.status === 'checked_in') return 'direct_checkin';
+      if (bookingToEdit.status === 'pending') return 'pending';
+      return 'booked';
+    }
+    if (initialDirectCheckIn) return 'direct_checkin';
+    return 'pending'; // 🟡 Default to pending (waiting transfer)
+  });
+
+  const isDirectCheckIn = bookingMode === 'direct_checkin';
+  const [showSelfEntryModal, setShowSelfEntryModal] = useState(false);
+
+  const firstRoomId = bookingToEdit?.roomId || preselectedRoom?.id || preselectedRooms[0]?.id || '';
 
   const [form, setForm] = useState({
     guestName: bookingToEdit?.guestName || '',
@@ -38,7 +52,7 @@ export default function BookingForm({
     dob: bookingToEdit?.dob || '',
     email: bookingToEdit?.email || '',
     address: bookingToEdit?.address || '',
-    roomId: bookingToEdit?.roomId || preselectedRoom?.id || '',
+    roomId: firstRoomId,
     checkIn: initialCheckIn,
     checkOut: initialCheckOut,
     discount: bookingToEdit?.discount || 0,
@@ -47,6 +61,16 @@ export default function BookingForm({
     bookedByStaff: bookingToEdit?.bookedByStaff || currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
     bookingChannel: bookingToEdit?.bookingChannel || 'walkin',
     notes: bookingToEdit?.notes || '',
+  });
+
+  const [isMultiRoom, setIsMultiRoom] = useState(
+    initialMultiRoom || preselectedRooms.length > 1
+  );
+  const [extraRoomIds, setExtraRoomIds] = useState(() => {
+    if (preselectedRooms.length > 1) {
+      return preselectedRooms.map(r => r.id).filter(id => id !== firstRoomId);
+    }
+    return [];
   });
   const [errors, setErrors] = useState({});
   const [completedReceipt, setCompletedReceipt] = useState(null);
@@ -61,6 +85,17 @@ export default function BookingForm({
   }, [completedReceipt]);
 
   const selectedRoom = rooms.find(r => r.id === form.roomId);
+
+  const allSelectedRooms = useMemo(() => {
+    if (!selectedRoom) return [];
+    if (!isMultiRoom || isEditing) return [selectedRoom];
+    const extras = extraRoomIds
+      .filter(id => id !== selectedRoom.id)
+      .map(id => rooms.find(r => r.id === id))
+      .filter(r => r && isRoomAvailableForDates(r.id, form.checkIn, form.checkOut, bookingToEdit?.id || null));
+    return [selectedRoom, ...extras];
+  }, [selectedRoom, isMultiRoom, isEditing, extraRoomIds, rooms, isRoomAvailableForDates, form.checkIn, form.checkOut, bookingToEdit]);
+
   const quote = useMemo(() => {
     if (!selectedRoom || !form.checkIn || !form.checkOut || form.checkIn >= form.checkOut) {
       return { nights: 1, total: (selectedRoom?.price || 0), hasAdjustment: false, nightly: [] };
@@ -69,7 +104,15 @@ export default function BookingForm({
   }, [selectedRoom, form.checkIn, form.checkOut, quoteStay]);
 
   const nights = quote.nights || 1;
-  const roomTotal = quote.total;
+
+  const roomTotal = useMemo(() => {
+    if (allSelectedRooms.length <= 1) return quote.total;
+    return allSelectedRooms.reduce((sum, r) => {
+      const q = quoteStay ? quoteStay(r, form.checkIn, form.checkOut) : { total: r.price * nights };
+      return sum + (q.total || r.price * nights);
+    }, 0);
+  }, [allSelectedRooms, quote, quoteStay, form.checkIn, form.checkOut, nights]);
+
   const totalAmount = Math.max(0, roomTotal - Number(form.discount || 0));
   const remainingAmount = Math.max(0, totalAmount - Number(form.deposit || 0));
 
@@ -159,31 +202,81 @@ export default function BookingForm({
         status: isDirectCheckIn ? 'checked_in' : (bookingToEdit.status === 'checked_in' ? 'checked_in' : 'booked'),
       });
       toast(`✅ ອັບເດດການຈອງ ${bookingToEdit.id} ສຳເລັດ!`, 'success');
-    } else {
-      const booking = createBooking({
-        ...form,
-        nights,
-        roomPrice: selectedRoom?.price || 0,
-        totalAmount,
-        deposit: finalDeposit,
-        remainingAmount: isDirectCheckIn ? 0 : Math.max(0, totalAmount - finalDeposit),
-        guestCount: Number(form.guestCount),
-        discount: Number(form.discount || 0),
-        isDirectCheckIn,
-        status: isDirectCheckIn ? 'checked_in' : 'booked',
-      });
-
-      const actionText = isDirectCheckIn ? 'ຄິດເງິນ & ເຂົ້າພັກ' : 'ຈອງຫ້ອງ';
-      toast(`✅ ${actionText} ຫ້ອງ ${selectedRoom?.number} ສຳເລັດ! (${booking.id})`, 'success');
-      setCompletedReceipt({
-        booking,
-        room: selectedRoom,
-        type: isDirectCheckIn ? 'sale' : 'booking',
-        paidAmount: finalDeposit,
-        payMethod: form.paymentMethod,
-      });
+      onClose();
       return;
     }
+
+    const isMulti = allSelectedRooms.length > 1;
+    const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
+    const groupRoomsMeta = isMulti
+      ? allSelectedRooms.map(r => {
+          const q = quoteStay ? quoteStay(r, form.checkIn, form.checkOut) : { total: r.price * nights };
+          return {
+            roomId: r.id,
+            number: r.number,
+            type: r.type,
+            price: r.price,
+            nights,
+            subtotal: q.total || r.price * nights,
+          };
+        })
+      : null;
+
+    let primaryCreated = null;
+    allSelectedRooms.forEach((rm, idx) => {
+      const q = quoteStay ? quoteStay(rm, form.checkIn, form.checkOut) : { total: rm.price * nights };
+      const rmSubtotal = q.total || rm.price * nights;
+      const rmDiscount = idx === 0 ? Number(form.discount || 0) : 0;
+      const rmNet = Math.max(0, rmSubtotal - rmDiscount);
+      const rmDeposit = isDirectCheckIn
+        ? rmNet
+        : (idx === 0 ? Math.min(rmNet, finalDeposit) : 0);
+
+      const b = createBooking({
+        ...form,
+        roomId: rm.id,
+        nights,
+        roomPrice: rm.price,
+        nightlyRates: q?.hasAdjustment ? q.nightly?.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null })) : undefined,
+        discount: rmDiscount,
+        totalAmount: rmNet,
+        deposit: rmDeposit,
+        remainingAmount: isDirectCheckIn ? 0 : Math.max(0, rmNet - rmDeposit),
+        guestCount: Number(form.guestCount) || 1,
+        isDirectCheckIn,
+        status: isDirectCheckIn
+          ? 'checked_in'
+          : (bookingMode === 'pending' ? 'pending' : 'booked'),
+        ...(isMulti ? {
+          groupId,
+          groupRooms: groupRoomsMeta,
+          groupTotalAmount: totalAmount,
+          groupDiscount: Number(form.discount || 0),
+          groupPaidAmount: finalDeposit,
+          groupRemainingAmount: isDirectCheckIn ? 0 : remainingAmount,
+        } : {}),
+      });
+      if (idx === 0) primaryCreated = b;
+    });
+
+    const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
+    const actionText = isDirectCheckIn
+      ? 'ຄິດເງິນ & ເຂົ້າພັກ'
+      : (bookingMode === 'pending' ? 'ບັນທຶກລໍຖ້າລູກຄ້າໂອນເງິນ' : 'ຈອງຫ້ອງ');
+    toast(
+      isMulti
+        ? `✅ ${actionText} ${allSelectedRooms.length} ຫ້ອງ (${roomNumsStr}) ສຳເລັດ!`
+        : `✅ ${actionText} ຫ້ອງ ${selectedRoom?.number} ສຳເລັດ! (${primaryCreated.id})`,
+      'success'
+    );
+    setCompletedReceipt({
+      booking: primaryCreated,
+      room: selectedRoom,
+      type: isDirectCheckIn ? 'sale' : (bookingMode === 'pending' ? 'pending' : 'booking'),
+      paidAmount: finalDeposit,
+      payMethod: form.paymentMethod,
+    });
+    return;
 
     onClose();
   };
@@ -218,10 +311,10 @@ export default function BookingForm({
             padding: '10px 14px',
             marginBottom: '12px',
             borderRadius: '10px',
-            background: '#dcfce7',
-            border: '1px solid #86efac',
-            color: '#166534',
-            fontWeight: 600,
+            background: completedReceipt.booking.status === 'pending' ? '#fef3c7' : '#dcfce7',
+            border: completedReceipt.booking.status === 'pending' ? '1.5px solid #fcd34d' : '1px solid #86efac',
+            color: completedReceipt.booking.status === 'pending' ? '#92400e' : '#166534',
+            fontWeight: 700,
             fontSize: '0.86rem',
             display: 'flex',
             alignItems: 'center',
@@ -230,12 +323,40 @@ export default function BookingForm({
             gap: '6px',
           }}>
             <span>
-              ✅ {completedReceipt.booking.status === 'checked_in'
-                ? 'ຂາຍຫ້ອງ & Check-in ສຳເລັດ! / Sale Complete'
-                : 'ບັນທຶກການຈອງສຳເລັດ! / Booking Confirmed'}
+              {completedReceipt.booking.status === 'checked_in'
+                ? '✅ ຂາຍຫ້ອງ & Check-in ສຳເລັດ! / Sale Complete'
+                : (completedReceipt.booking.status === 'pending'
+                    ? '🟡 ບັນທຶກການຈອງ (ລໍຖ້າລູກຄ້າໂອນເງິນ / Pending)'
+                    : '✅ ບັນທຶກການຈອງສຳເລັດ! / Booking Confirmed')}
             </span>
-            <span style={{ fontSize: '0.78rem' }}>ກົດ 🖨️ ພິມ / Print ດ້ານລຸ່ມ</span>
+            <span style={{ fontSize: '0.78rem' }}>
+              {completedReceipt.booking.status === 'pending' ? 'ກະລຸນາກວດສອບການໂອນເງິນ' : 'ກົດ 🖨️ ພິມ / Print ດ້ານລຸ່ມ'}
+            </span>
           </div>
+
+          {completedReceipt.booking.status === 'pending' && (
+            <div style={{
+              background: '#f8fafc',
+              border: '2px solid #2563eb',
+              borderRadius: '12px',
+              padding: '14px',
+              textAlign: 'center',
+              marginBottom: '14px',
+            }}>
+              <div style={{ fontWeight: 800, color: '#1e40af', fontSize: '0.92rem', marginBottom: '4px' }}>
+                💳 QR Code ສຳລັບໃຫ້ລູກຄ້າໂອນເງິນ (BCEL One)
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '8px' }}>
+                ຍອດໂອນ: <strong style={{ color: '#15803d', fontSize: '1rem' }}>{formatCurrency(completedReceipt.booking.totalAmount)}</strong> · ບັນຊີ: 160-12-00-01234567-001 (ຣີສອດ ຕາດຟານ)
+              </div>
+              <div style={{ display: 'inline-block', background: '#fff', padding: '6px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                <img src="/qr_code.jpg" alt="BCEL QR" style={{ width: '140px', height: '140px', display: 'block' }} />
+              </div>
+              <div style={{ fontSize: '0.76rem', color: '#b45309', marginTop: '6px', fontWeight: 600 }}>
+                💡 ເມື່ອລູກຄ້າໂອນເງິນແລ້ວ ພຽງແຕ່ກົດປຸ່ມ <strong>"✅ ຮັບເງິນແລ້ວ (ຢືນຢັນ)"</strong> ຢູ່ໜ້າຕາຕະລາງ ເພື່ອປ່ຽນສະຖານະເປັນຈອງແລ້ວ!
+              </div>
+            </div>
+          )}
           <PrintReceipt
             booking={completedReceipt.booking}
             room={completedReceipt.room}
@@ -295,35 +416,103 @@ export default function BookingForm({
 
           {/* Mode Selector (only when creating new booking) */}
           {!isEditing && (
-            <div style={{
-              background: 'var(--bg-elevated)',
-              padding: '10px 14px',
-              borderRadius: 'var(--radius)',
-              border: '1px solid var(--border)',
-              marginBottom: '18px',
-              display: 'flex',
-              gap: '10px',
-              flexWrap: 'wrap'
-            }}>
-              <button
-                type="button"
-                className={`btn ${!isDirectCheckIn ? 'btn-primary' : 'btn-ghost'}`}
-                style={{ flex: 1, padding: '10px', fontSize: '0.85rem' }}
-                onClick={() => setIsDirectCheckIn(false)}
-              >
-                📋 ຈອງໄວ້ກ່ອນ (ລໍເຂົ້າພັກ)
-              </button>
-              <button
-                type="button"
-                className={`btn ${isDirectCheckIn ? 'btn-success' : 'btn-ghost'}`}
-                style={{ flex: 1, padding: '10px', fontSize: '0.85rem' }}
-                onClick={() => {
-                  setIsDirectCheckIn(true);
-                  set('deposit', totalAmount);
-                }}
-              >
-                💵 ຈ່າຍເຕັມ & Check-in ທັນທີ (Walk-in)
-              </button>
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{
+                background: 'var(--bg-elevated)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius)',
+                border: '1px solid var(--border)',
+                marginBottom: '10px',
+                display: 'flex',
+                gap: '8px',
+                flexWrap: 'wrap'
+              }}>
+                <button
+                  type="button"
+                  className={`btn ${bookingMode === 'pending' ? 'btn-warning' : 'btn-ghost'}`}
+                  style={{
+                    flex: 1, padding: '8px 6px', fontSize: '0.82rem', fontWeight: 800,
+                    background: bookingMode === 'pending' ? '#fef3c7' : 'transparent',
+                    color: bookingMode === 'pending' ? '#b45309' : 'inherit',
+                    border: bookingMode === 'pending' ? '2px solid #f59e0b' : '1px solid var(--border)',
+                  }}
+                  onClick={() => setBookingMode('pending')}
+                >
+                  🟡 ລໍຖ້າລູກຄ້າໂອນເງິນ (Pending)
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${bookingMode === 'booked' ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{
+                    flex: 1, padding: '8px 6px', fontSize: '0.82rem', fontWeight: 700,
+                    border: bookingMode === 'booked' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                  }}
+                  onClick={() => setBookingMode('booked')}
+                >
+                  📋 ຈອງສຳເລັດ (ຮັບເງິນແລ້ວ)
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${bookingMode === 'direct_checkin' ? 'btn-success' : 'btn-ghost'}`}
+                  style={{
+                    flex: 1, padding: '8px 6px', fontSize: '0.82rem', fontWeight: 700,
+                    border: bookingMode === 'direct_checkin' ? '2px solid var(--success)' : '1px solid var(--border)',
+                  }}
+                  onClick={() => {
+                    setBookingMode('direct_checkin');
+                    set('deposit', totalAmount);
+                  }}
+                >
+                  💵 ຈ່າຍເຕັມ & Check-in ເລີຍ
+                </button>
+              </div>
+
+              {/* Guest Self-Entry Shortcut Button */}
+              {selectedRoom && (
+                <div style={{
+                  background: '#eff6ff',
+                  border: '1.5px solid #93c5fd',
+                  borderRadius: '10px',
+                  padding: '9px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '1.25rem' }}>📱</span>
+                    <div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#1e40af' }}>
+                        ຕ້ອງການໃຫ້ລູກຄ້າປ້ອນຂໍ້ມູນເອງບໍ?
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#475569' }}>
+                        ຍື່ນໜ້າຈໍ/iPad ໃຫ້ລູກຄ້າກອກ ຫຼື ໃຫ້ລູກຄ້າສະແກນ QR ດ້ວຍມືຖື
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{
+                      background: 'linear-gradient(135deg, #1d4ed8, #2563eb)',
+                      color: '#fff',
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      padding: '6px 12px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                    }}
+                    onClick={() => setShowSelfEntryModal(true)}
+                  >
+                    📱 ໃຫ້ລູກຄ້າປ້ອນຂໍ້ມູນເອງ (QR / ແທັບເລັດ)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -398,11 +587,114 @@ export default function BookingForm({
                 {errors.roomId && <div className="form-error">{errors.roomId}</div>}
               </div>
               <div className="form-group">
-                <label className="form-label">ລາຄາ/ຄືນ</label>
-                <input className="form-input" value={formatCurrency(selectedRoom?.price || 0)} readOnly
-                  style={{ opacity: 0.75 }} />
+                <label className="form-label">
+                  {allSelectedRooms.length > 1 ? `ລາຄາລວມທັງໝົດ (${allSelectedRooms.length} ຫ້ອງ)` : 'ລາຄາ/ຄືນ'}
+                </label>
+                <input className="form-input" value={formatCurrency(allSelectedRooms.length > 1 ? roomTotal : (selectedRoom?.price || 0))} readOnly
+                  style={{ opacity: 0.85, fontWeight: allSelectedRooms.length > 1 ? 800 : 600, color: allSelectedRooms.length > 1 ? '#183D2D' : 'inherit' }} />
               </div>
             </div>
+
+            {!isEditing && (
+              <div style={{ marginTop: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{
+                      fontSize: '0.8rem',
+                      fontWeight: 800,
+                      color: isMultiRoom ? '#1e40af' : '#183D2D',
+                      background: isMultiRoom ? '#eff6ff' : '#ecfdf5',
+                      border: isMultiRoom ? '1.5px solid #93c5fd' : '1px solid #86efac',
+                      padding: '5px 12px',
+                      borderRadius: '8px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                    onClick={() => setIsMultiRoom(v => !v)}
+                  >
+                    <span>🏨</span>
+                    <span>{isMultiRoom ? '▾ ປິດການເລືອກຫຼາຍຫ້ອງ' : '➕ ເລືອກຈອງຫຼາຍຫ້ອງພ້ອມກັນ (ກຸ່ມ)'}</span>
+                  </button>
+                  {isMultiRoom && allSelectedRooms.length > 1 && (
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#15803d' }}>
+                      ✅ ເລືອກແລ້ວ {allSelectedRooms.length} ຫ້ອງ ({allSelectedRooms.map(r => r.number).join(', ')})
+                    </span>
+                  )}
+                </div>
+
+                {isMultiRoom && (
+                  <div style={{
+                    marginTop: '8px',
+                    padding: '12px 14px',
+                    background: '#f8fafc',
+                    border: '1.5px solid #cbd5e1',
+                    borderRadius: '10px',
+                  }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#1e40af', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                      <span>🏨 ຕິກເລືອກຫ້ອງເພີ່ມເຕີມໃນຊຸດຈອງດຽວກັນ (ວ່າງ {availableCount} ຫ້ອງ):</span>
+                      <span style={{ fontSize: '0.7rem', color: '#64748b' }}>ກົດປຸ່ມເລກຫ້ອງເພື່ອເລືອກ/ຍົກເລີກ</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {roomOptions.filter(r => r.isAvailableForDates).map(r => {
+                        const isPrimary = r.id === form.roomId;
+                        const isPicked = isPrimary || extraRoomIds.includes(r.id);
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              if (isPrimary) return;
+                              setExtraRoomIds(prev =>
+                                prev.includes(r.id) ? prev.filter(id => id !== r.id) : [...prev, r.id]
+                              );
+                            }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: isPicked ? '2px solid #183D2D' : '1px solid #cbd5e1',
+                              background: isPicked ? '#ecfdf5' : '#fff',
+                              color: isPicked ? '#183D2D' : 'var(--text-primary)',
+                              fontWeight: 800,
+                              fontSize: '0.8rem',
+                              cursor: isPrimary ? 'default' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                          >
+                            <span>{isPicked ? '✅' : '⚪'}</span>
+                            <span>ຫ້ອງ {r.number}</span>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#b45309' }}>
+                              ({formatCurrency(r.price)})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {allSelectedRooms.length > 1 && (
+                      <div style={{
+                        marginTop: '10px',
+                        paddingTop: '8px',
+                        borderTop: '1px dashed #cbd5e1',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '0.82rem',
+                        fontWeight: 800,
+                      }}>
+                        <span>ລວມ {allSelectedRooms.length} ຫ້ອງ ({nights} ຄືນ):</span>
+                        <span style={{ color: 'var(--primary)', fontSize: '0.96rem' }}>
+                          {formatCurrency(roomTotal)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <hr className="divider" />
@@ -594,13 +886,38 @@ export default function BookingForm({
 
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>ຍົກເລີກ</button>
-          <button type="submit" className={`btn ${isDirectCheckIn ? 'btn-success' : 'btn-primary'} btn-lg`}>
+          <button
+            type="submit"
+            className={`btn ${isDirectCheckIn ? 'btn-success' : (bookingMode === 'pending' ? 'btn-warning' : 'btn-primary')} btn-lg`}
+            style={{ fontWeight: 800 }}
+          >
             {isEditing
               ? '💾 ບັນທຶກການແກ້ໄຂ'
-              : (isDirectCheckIn ? '💵 ຄິດເງິນ & ຢືນຢັນເຂົ້າພັກ' : '✅ ຢືນຢັນການຈອງ')}
+              : (isDirectCheckIn
+                  ? '💵 ຄິດເງິນ & ຢືນຢັນເຂົ້າພັກ'
+                  : (bookingMode === 'pending'
+                      ? '🟡 ບັນທຶກການຈອງ (ລໍຖ້າລູກຄ້າໂອນເງິນ)'
+                      : '✅ ຢືນຢັນການຈອງ (ຮັບເງິນແລ້ວ)'))}
           </button>
         </div>
       </form>
+
+      {/* Guest Self-Entry Modal */}
+      {showSelfEntryModal && (
+        <GuestSelfEntryModal
+          room={selectedRoom}
+          allRooms={allSelectedRooms}
+          checkIn={form.checkIn}
+          checkOut={form.checkOut}
+          nights={nights}
+          totalAmount={totalAmount}
+          onClose={() => setShowSelfEntryModal(false)}
+          onBookingCreated={(newBk) => {
+            setShowSelfEntryModal(false);
+            onClose();
+          }}
+        />
+      )}
     </>
   );
 }

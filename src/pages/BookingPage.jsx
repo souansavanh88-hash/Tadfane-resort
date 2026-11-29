@@ -53,6 +53,7 @@ export default function BookingPage({ navigate }) {
   const [shareTarget, setShareTarget] = useState(null); // { booking, room }
   const [proofPreview, setProofPreview] = useState(null); // booking
   const [cancelTarget, setCancelTarget] = useState(null); // { booking, mode: 'cancel' | 'reject' }
+  const [confirmPaymentTarget, setConfirmPaymentTarget] = useState(null); // { booking, room, deposit, method }
 
   const gridDate = selectedDate || today;
   const floors = [...new Set(rooms.map(r => r.floor))].sort((a, b) => a - b);
@@ -116,11 +117,13 @@ export default function BookingPage({ navigate }) {
     ? baseBookings
     : baseBookings.filter(b => b.status === statusFilter);
 
-  const openNewBooking = (preselectedRoom = null, directCheckIn = false) => {
+  const openNewBooking = (preselectedRoom = null, directCheckIn = false, isMulti = false, dateOverride = null, preselectedRooms = []) => {
     setBookingFormState({
       preselectedRoom,
-      defaultCheckIn: selectedDate || today,
+      preselectedRooms,
+      defaultCheckIn: dateOverride || selectedDate || today,
       directCheckIn,
+      isMultiRoom: isMulti,
       bookingToEdit: null,
     });
   };
@@ -135,9 +138,14 @@ export default function BookingPage({ navigate }) {
     });
   };
 
-  const handleConfirmPending = (b) => {
-    confirmBooking(b.id);
-    toast(`✅ ຢືນຢັນການຈອງ ${b.id} (${b.guestName}) ສຳເລັດ!`, 'success');
+  const handleConfirmPending = (b, r = null) => {
+    const rm = r || findRoomForBooking(b);
+    setConfirmPaymentTarget({
+      booking: b,
+      room: rm,
+      deposit: b.deposit || b.totalAmount,
+      method: b.paymentMethod || 'transfer',
+    });
   };
 
   const handleRejectPending = (b) => {
@@ -196,6 +204,23 @@ export default function BookingPage({ navigate }) {
                 🧾 ໜ້າແຄັດເຊຍ (POS)
               </button>
             )}
+            <button
+              type="button"
+              className="btn"
+              style={{
+                background: 'linear-gradient(135deg, #183D2D, #166534)',
+                color: '#fff',
+                fontWeight: 800,
+                boxShadow: '0 2px 6px rgba(24, 61, 45, 0.25)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+              onClick={() => openNewBooking(null, false, true, selectedDate || today)}
+              title="ຈອງຫຼາຍຫ້ອງພ້ອມກັນໃນບິນດຽວ (Group Booking)"
+            >
+              🏨 ➕ ຈອງຫຼາຍຫ້ອງ (ກຸ່ມ)
+            </button>
             <button className="btn btn-primary" onClick={() => openNewBooking(null, false)}>
               ➕ ຈອງຫ້ອງໃໝ່ {selectedDate ? `(${formatDate(selectedDate)})` : ''}
             </button>
@@ -286,9 +311,13 @@ export default function BookingPage({ navigate }) {
           onOpenRoom={(room, initialView, dateOverride) =>
             setRoomModalTarget({ room, initialView: initialView || 'detail', dateOverride: dateOverride || today })
           }
+          onOpenMultiBooking={(targetDate, preRooms = []) => {
+            openNewBooking(preRooms[0] || null, false, true, targetDate, preRooms);
+          }}
           onQuickCheckIn={(booking, room) => setCheckInTarget({ booking, room })}
           onQuickCheckOut={(booking, room) => setCheckOutTarget({ booking, room })}
           onConfirmPending={handleConfirmPending}
+          onRejectPending={handleRejectPending}
           onCleanRoom={(rm) => {
             markClean(rm.id);
             toast(`✨ ຫ້ອງ ${rm.number} ສະອາດພ້ອມຂາຍແລ້ວ!`, 'success');
@@ -656,8 +685,10 @@ export default function BookingPage({ navigate }) {
           <div className="modal modal-lg">
             <BookingForm
               preselectedRoom={bookingFormState.preselectedRoom}
+              preselectedRooms={bookingFormState.preselectedRooms || []}
               defaultCheckIn={bookingFormState.defaultCheckIn}
               initialDirectCheckIn={bookingFormState.directCheckIn}
+              initialMultiRoom={bookingFormState.isMultiRoom || false}
               bookingToEdit={bookingFormState.bookingToEdit}
               onClose={() => setBookingFormState(null)}
               onBack={() => setBookingFormState(null)}
@@ -798,6 +829,98 @@ export default function BookingPage({ navigate }) {
                 </button>
               )}
               <button className="btn btn-secondary" onClick={() => setProofPreview(null)}>ປິດ</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Pending Payment & Booking Modal */}
+      {confirmPaymentTarget && (
+        <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setConfirmPaymentTarget(null)}>
+          <div className="modal" style={{ maxWidth: '480px', width: '92%' }}>
+            <div className="modal-header" style={{ background: '#15803d', color: '#fff', padding: '14px 18px' }}>
+              <span className="modal-title" style={{ color: '#fff', fontWeight: 800, fontSize: '1.05rem' }}>
+                💳 ຢືນຢັນຮັບເງິນ & ອະນຸມັດການຈອງ
+              </span>
+              <button type="button" className="modal-close" onClick={() => setConfirmPaymentTarget(null)} style={{ color: '#fff' }}>✕</button>
+            </div>
+            <div className="modal-body" style={{ padding: '20px' }}>
+              <div style={{
+                background: '#f0fdf4',
+                border: '1px solid #86efac',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                marginBottom: '16px',
+                fontSize: '0.84rem',
+                lineHeight: 1.6,
+              }}>
+                <div>🏨 <strong>ຫ້ອງພັກ:</strong> ຫ້ອງ {confirmPaymentTarget.room?.number || confirmPaymentTarget.booking?.roomNumber}</div>
+                <div>👤 <strong>ລູກຄ້າ:</strong> {confirmPaymentTarget.booking.guestName} ({confirmPaymentTarget.booking.guestPhone || '-'})</div>
+                <div>📅 <strong>ວັນເຂົ້າພັກ:</strong> {formatDate(confirmPaymentTarget.booking.checkIn)} ຫາ {formatDate(confirmPaymentTarget.booking.checkOut)} ({confirmPaymentTarget.booking.nights || 1} ຄືນ)</div>
+                <div style={{ borderTop: '1px dashed #86efac', paddingTop: '6px', marginTop: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700 }}>ຍອດລວມທັງໝົດ:</span>
+                  <span style={{ fontSize: '1.15rem', fontWeight: 800, color: '#15803d' }}>
+                    {formatCurrency(confirmPaymentTarget.booking.totalAmount)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label className="form-label" style={{ fontWeight: 700 }}>
+                  💵 ຈຳນວນເງິນທີ່ໄດ້ຮັບຕົວຈິງ (₭)
+                </label>
+                <input
+                  type="number"
+                  className="form-control"
+                  style={{ fontSize: '1.05rem', fontWeight: 800, color: '#15803d' }}
+                  value={confirmPaymentTarget.deposit}
+                  onChange={(e) => setConfirmPaymentTarget(prev => ({ ...prev, deposit: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-group" style={{ marginBottom: '20px' }}>
+                <label className="form-label" style={{ fontWeight: 700 }}>
+                  🏦 ຮູບແບບການຊຳລະເງິນ
+                </label>
+                <select
+                  className="form-control"
+                  style={{ fontSize: '0.9rem' }}
+                  value={confirmPaymentTarget.method}
+                  onChange={(e) => setConfirmPaymentTarget(prev => ({ ...prev, method: e.target.value }))}
+                >
+                  <option value="transfer">🏦 ໂອນເງິນ (BCEL / ທະນາຄານ)</option>
+                  <option value="qr">📱 BCEL One QR</option>
+                  <option value="cash">💵 ເງິນສົດ (Cash)</option>
+                  <option value="card">💳 ບັດ (Credit/Debit Card)</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="btn btn-success btn-lg"
+                  style={{ flex: 1, fontWeight: 800, background: '#15803d' }}
+                  onClick={() => {
+                    const dep = Number(confirmPaymentTarget.deposit) || 0;
+                    confirmBooking(confirmPaymentTarget.booking.id, {
+                      deposit: dep,
+                      paymentMethod: confirmPaymentTarget.method,
+                      remainingAmount: Math.max(0, Number(confirmPaymentTarget.booking.totalAmount || 0) - dep),
+                    });
+                    toast(`✅ ຢືນຢັນຮັບເງິນ ແລະ ຈອງຫ້ອງ ${confirmPaymentTarget.room?.number || ''} (${confirmPaymentTarget.booking.guestName}) ສຳເລັດແລ້ວ!`, 'success');
+                    setConfirmPaymentTarget(null);
+                  }}
+                >
+                  ✅ ຢືນຢັນຮັບເງິນ & ອະນຸມັດການຈອງ
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmPaymentTarget(null)}
+                >
+                  ຍົກເລີກ
+                </button>
+              </div>
             </div>
           </div>
         </div>

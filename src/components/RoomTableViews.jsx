@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   ROOM_TYPES, BLOCKING_STATUSES,
   formatCurrency, todayStr, addDays, toLocalDateStr
@@ -1254,9 +1254,11 @@ export function DailyLedgerSheet({
   isOwnerOrReception = true,
   isHousekeeping = false,
   onOpenRoom,
+  onOpenMultiBooking,
   onQuickCheckIn,
   onQuickCheckOut,
   onConfirmPending,
+  onRejectPending,
   onCleanRoom,
 }) {
   const today = todayStr();
@@ -1265,6 +1267,7 @@ export function DailyLedgerSheet({
   const [showMultiCurrency, setShowMultiCurrency] = useState(false);
   const [fxRates, setFxRates] = useState(loadFxRates);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [selectedRoomIdsForMulti, setSelectedRoomIdsForMulti] = useState([]);
 
   const [yearNum, monthNum] = yearMonth.split('-').map(Number);
   const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
@@ -1327,6 +1330,16 @@ export function DailyLedgerSheet({
       remainingLak,
     };
   });
+
+  useEffect(() => {
+    setSelectedRoomIdsForMulti([]);
+  }, [activeDate]);
+
+  const availableRoomIds = useMemo(() => {
+    return ledgerRows.filter(r => r.status === 'available').map(r => r.room.id);
+  }, [ledgerRows]);
+
+  const allAvailSelected = availableRoomIds.length > 0 && availableRoomIds.every(id => selectedRoomIdsForMulti.includes(id));
 
   const filteredRows = statusFilter === 'all'
     ? ledgerRows
@@ -1462,6 +1475,37 @@ export function DailyLedgerSheet({
             <button className="btn btn-sm btn-success" onClick={handleExportExcelCsv}>
               📥 Export Excel
             </button>
+            {isOwnerOrReception && (
+              <button
+                className="btn btn-sm"
+                style={{
+                  background: selectedRoomIdsForMulti.length > 0 ? '#15803d' : 'linear-gradient(135deg, #183D2D, #166534)',
+                  color: '#fff',
+                  fontWeight: 800,
+                  boxShadow: '0 2px 6px rgba(24, 61, 45, 0.25)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  border: 'none',
+                }}
+                onClick={() => {
+                  const pickedRooms = selectedRoomIdsForMulti
+                    .map(id => rooms.find(r => r.id === id))
+                    .filter(Boolean);
+                  if (onOpenMultiBooking) {
+                    onOpenMultiBooking(activeDate, pickedRooms);
+                  } else if (onOpenRoom) {
+                    const firstAvail = pickedRooms[0] || rooms.find(r => getRoomStatusOnDate(r.id, activeDate).status === 'available') || rooms[0];
+                    onOpenRoom(firstAvail, 'booking', activeDate);
+                  }
+                }}
+                title="ຈອງຫຼາຍຫ້ອງພ້ອມກັນໃນບິນດຽວ (Group Booking)"
+              >
+                🏨 ➕ {selectedRoomIdsForMulti.length > 0
+                  ? `ຈອງ ${selectedRoomIdsForMulti.length} ຫ້ອງທີ່ເລືອກ`
+                  : 'ຈອງຫຼາຍຫ້ອງ (ກຸ່ມ)'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1584,7 +1628,26 @@ export function DailyLedgerSheet({
           >
             <thead>
               <tr style={{ background: '#EFE6D5', color: 'var(--primary)' }}>
-                <th style={{ border: cellBorder, padding: '7px 5px', textAlign: 'center', width: '36px' }}>ລ/ດ</th>
+                <th style={{ border: cellBorder, padding: '7px 4px', textAlign: 'center', width: '52px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
+                    <span>ລ/ດ</span>
+                    {isOwnerOrReception && availableRoomIds.length > 0 && (
+                      <input
+                        type="checkbox"
+                        title={allAvailSelected ? 'ຍົກເລີກເລືອກທັງໝົດ' : 'ຕິກເລືອກທຸກຫ້ອງວ່າງ'}
+                        checked={allAvailSelected}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedRoomIdsForMulti(availableRoomIds);
+                          } else {
+                            setSelectedRoomIdsForMulti([]);
+                          }
+                        }}
+                        style={{ cursor: 'pointer', margin: 0, width: '14px', height: '14px' }}
+                      />
+                    )}
+                  </div>
+                </th>
                 <th style={{ border: cellBorder, padding: '7px 6px', textAlign: 'left' }}>ຊື່ລູກຄ້າ</th>
                 <th style={{ border: cellBorder, padding: '7px 6px', textAlign: 'left' }}>ຊ່ອງທາງ / ID</th>
                 <th style={{ border: cellBorder, padding: '7px 6px', textAlign: 'center', width: '64px' }}>ເລກຫ້ອງ</th>
@@ -1628,8 +1691,24 @@ export function DailyLedgerSheet({
 
                 return (
                   <tr key={room.id} style={{ background: rowBg }}>
-                    <td style={{ border: cellBorder, padding: '6px', textAlign: 'center', fontWeight: 700, color: 'var(--text-muted)' }}>
-                      {index}
+                    <td style={{ border: cellBorder, padding: '6px 4px', textAlign: 'center', fontWeight: 700, color: 'var(--text-muted)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                        {status === 'available' && isOwnerOrReception ? (
+                          <input
+                            type="checkbox"
+                            checked={selectedRoomIdsForMulti.includes(room.id)}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              setSelectedRoomIdsForMulti(prev =>
+                                prev.includes(room.id) ? prev.filter(id => id !== room.id) : [...prev, room.id]
+                              );
+                            }}
+                            style={{ cursor: 'pointer', margin: 0, width: '14px', height: '14px' }}
+                            title={`ຕິກເພື່ອເລືອກຫ້ອງ ${room.number} ສຳລັບຈອງຫຼາຍຫ້ອງ`}
+                          />
+                        ) : null}
+                        <span>{index}</span>
+                      </div>
                     </td>
 
                     <td
@@ -1763,13 +1842,45 @@ export function DailyLedgerSheet({
                         )}
 
                         {status === 'available' && isOwnerOrReception && (
-                          <button
-                            className="btn btn-primary btn-sm"
-                            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
-                            onClick={() => onOpenRoom(room, 'booking', activeDate)}
-                          >
-                            ➕ ຈອງ
-                          </button>
+                          <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                              onClick={() => onOpenRoom(room, 'booking', activeDate)}
+                            >
+                              ➕ ຈອງ
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{
+                                background: selectedRoomIdsForMulti.includes(room.id) ? '#dcfce7' : '#f0fdf4',
+                                color: '#15803d',
+                                border: selectedRoomIdsForMulti.includes(room.id) ? '1.5px solid #16a34a' : '1px solid #86efac',
+                                padding: '2px 7px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '2px',
+                              }}
+                              onClick={() => {
+                                const next = selectedRoomIdsForMulti.includes(room.id)
+                                  ? selectedRoomIdsForMulti
+                                  : [...selectedRoomIdsForMulti, room.id];
+                                setSelectedRoomIdsForMulti(next);
+                                const pickedRooms = next.map(id => rooms.find(r => r.id === id)).filter(Boolean);
+                                if (onOpenMultiBooking) {
+                                  onOpenMultiBooking(activeDate, pickedRooms);
+                                } else if (onOpenRoom) {
+                                  onOpenRoom(room, 'booking', activeDate);
+                                }
+                              }}
+                              title="ຈອງຫຼາຍຫ້ອງພ້ອມກັນ (Group Booking)"
+                            >
+                              🏨 +ຫຼາຍຫ້ອງ
+                            </button>
+                          </div>
                         )}
 
                         {status === 'booked' && isOwnerOrReception && booking && (
@@ -1813,24 +1924,44 @@ export function DailyLedgerSheet({
                         )}
 
                         {status === 'waiting_checkin' && isOwnerOrReception && booking && (
-                          <>
+                          <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
                             {onConfirmPending && (
                               <button
-                                className="btn btn-success btn-sm"
-                                style={{ padding: '2px 8px', fontSize: '0.72rem' }}
-                                onClick={() => onConfirmPending(booking)}
+                                className="btn btn-sm"
+                                style={{
+                                  background: '#15803d',
+                                  color: '#fff',
+                                  fontWeight: 800,
+                                  padding: '2px 8px',
+                                  fontSize: '0.72rem',
+                                  boxShadow: '0 1px 3px rgba(21, 128, 61, 0.3)',
+                                  border: 'none',
+                                }}
+                                onClick={() => onConfirmPending(booking, room)}
+                                title="ກົດເມື່ອລູກຄ້າໂອນເງິນແລ້ວ ເພື່ອຢືນຢັນການຈອງ (Booked)"
                               >
-                                ✅ ຢືນຢັນ
+                                ✅ ຮັບເງິນແລ້ວ (ຢືນຢັນ)
                               </button>
                             )}
                             <button
                               className="btn btn-secondary btn-sm"
                               style={{ padding: '2px 6px', fontSize: '0.72rem' }}
                               onClick={() => onOpenRoom(room, 'detail', activeDate)}
+                              title="ເບິ່ງລາຍລະອຽດ"
                             >
                               👁️
                             </button>
-                          </>
+                            {onRejectPending && (
+                              <button
+                                className="btn btn-danger btn-sm"
+                                style={{ padding: '2px 6px', fontSize: '0.72rem' }}
+                                onClick={() => onRejectPending(booking)}
+                                title="ປະຕິເສດ (ກໍລະນີລູກຄ້າບໍ່ໂອນເງິນ)"
+                              >
+                                ✕ ປະຕິເສດ
+                              </button>
+                            )}
+                          </div>
                         )}
 
                         {status === 'cleaning' && (isOwnerOrReception || isHousekeeping) && (
@@ -1903,6 +2034,84 @@ export function DailyLedgerSheet({
           <div>⏳ ຄ້າງຮັບ: <span style={{ color: '#b45309' }}>₭ {fmtNum(totalRemainingLakSum)}</span></div>
         </div>
       </div>
+
+      {/* Sticky Floating Action Bar when rooms are checked for multi-booking */}
+      {selectedRoomIdsForMulti.length > 0 && (
+        <div
+          style={{
+            position: 'sticky',
+            bottom: '12px',
+            zIndex: 50,
+            background: 'linear-gradient(135deg, #183D2D, #166534)',
+            color: '#ffffff',
+            padding: '12px 18px',
+            borderRadius: '12px',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            marginTop: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '1rem', fontWeight: 800 }}>
+              🏨 ເລືອກແລ້ວ {selectedRoomIdsForMulti.length} ຫ້ອງ:
+            </span>
+            <span style={{ fontSize: '0.92rem', color: '#86efac', fontWeight: 800 }}>
+              {selectedRoomIdsForMulti
+                .map(id => rooms.find(r => r.id === id)?.number)
+                .filter(Boolean)
+                .join(', ')}
+            </span>
+            <span style={{ fontSize: '0.78rem', color: '#d1fae5' }}>
+              (ວັນທີ: {activeDate})
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{
+                background: '#ffffff',
+                color: '#183D2D',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                padding: '6px 16px',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.15)',
+                border: 'none',
+              }}
+              onClick={() => {
+                const pickedRooms = selectedRoomIdsForMulti
+                  .map(id => rooms.find(r => r.id === id))
+                  .filter(Boolean);
+                if (onOpenMultiBooking) {
+                  onOpenMultiBooking(activeDate, pickedRooms);
+                } else if (onOpenRoom && pickedRooms[0]) {
+                  onOpenRoom(pickedRooms[0], 'booking', activeDate);
+                }
+              }}
+            >
+              ✅ ກົດຈອງ {selectedRoomIdsForMulti.length} ຫ້ອງນີ້ພ້ອມກັນ (Group)
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{
+                background: 'rgba(255,255,255,0.15)',
+                color: '#fca5a5',
+                border: '1px solid rgba(255,255,255,0.25)',
+                padding: '6px 12px',
+                fontSize: '0.78rem',
+              }}
+              onClick={() => setSelectedRoomIdsForMulti([])}
+            >
+              ✕ ລ້າງການເລືອກ
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

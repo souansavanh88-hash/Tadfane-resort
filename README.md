@@ -48,6 +48,33 @@ npm run dev
 
 ---
 
+## ☁️ ເວີຊັນ Cloud (tadfane-resort.com — Firebase)
+
+ເວັບດຽວກັນເຮັດວຽກໄດ້ 2 ແບບ ແລະ ເລືອກເອງອັດຕະໂນມັດ:
+
+| | Server ທ້ອງຖິ່ນ (`npm start`) | Cloud (Firebase Hosting) |
+|---|---|---|
+| ເຂົ້າລະບົບ | session ຂອງ server | Firebase Authentication |
+| ຖານຂໍ້ມູນ | `server/data/db.json` | Cloud Firestore |
+| ກັນຈອງຊ້ຳ | server ກວດ | `hotel_room_nights` + ກົດຄວາມປອດໄພ |
+| ແຈ້ງເຕືອນ Telegram | server ສົ່ງທັນທີ | ສົ່ງຈາກເຄື່ອງພະນັກງານທີ່ເປີດແອັບຢູ່ (ສົ່ງເທື່ອດຽວ) |
+| ສຳຮອງຂໍ້ມູນ | ອັດຕະໂນມັດທຸກວັນ + ດາວໂຫຼດເອງ | ດາວໂຫຼດເອງ (ລະບົບເຕືອນຖ້າເກີນ 7 ວັນ) |
+
+**ຄວາມປອດໄພ** ຢູ່ໃນ [`firestore.rules`](firestore.rules): ລູກຄ້າເບິ່ງໄດ້ສະເພາະຫ້ອງ/ກິດຈະກຳ/ລາຄາ ແລະ ສ້າງການຈອງ (ສະຖານະ "ລໍຢືນຢັນ") ໄດ້ເທົ່ານັ້ນ.
+ພະນັກງານແຕ່ລະບົດບາດ (ເຈົ້າຂອງ / ຕ້ອນຮັບ / ແມ່ບ້ານ) ອ່ານ-ຂຽນໄດ້ຕາມສິດ — ຄືກັນກັບ server ທ້ອງຖິ່ນ.
+
+```bash
+npm run deploy                                        # build + deploy ເວັບ ແລະ ກົດຄວາມປອດໄພ
+OWNER_USER=xxx OWNER_PASS=yyy npm run test:cloud      # ທົດສອບກົດຄວາມປອດໄພກັບລະບົບຈິງ (ລຶບຂໍ້ມູນທົດສອບເອງ)
+```
+
+> ຄັ້ງທຳອິດທີ່ຍ້າຍຈາກລະບົບເກົ່າ: ເປີດ **Authentication → Email/Password** ໃນ Firebase Console,
+> ແລ່ນ `npm run migrate:cloud-auth` (ກ່ອນ deploy ກົດໃໝ່) ແລ້ວ `npm run deploy`.
+
+**ລືມລະຫັດ (Cloud):** ເຈົ້າຂອງຣີເຊັດໃຫ້ພະນັກງານໄດ້ທີ່ *ຕັ້ງຄ່າ → ຜູ້ໃຊ້ງານ*. ແນະນຳໃຫ້ມີບັນຊີເຈົ້າຂອງ 2 ບັນຊີ.
+
+---
+
 ## 🌟 ຟີເຈີຫຼັກຂອງລະບົບ (Features)
 
 ### 1. 🛏️ ການຈອງ & Check-in / Check-out

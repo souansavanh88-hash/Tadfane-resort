@@ -1,4 +1,5 @@
 import { useHotel } from '../context/HotelContext';
+import VersionBadge from './VersionBadge';
 
 export default function Topbar({ title, subtitle, onMenuClick, sidebarCollapsed, onToggleSidebar }) {
   const { lang, changeLang, syncStatus } = useHotel();
@@ -43,6 +44,8 @@ export default function Topbar({ title, subtitle, onMenuClick, sidebarCollapsed,
         >
           {syncBadge.txt}
         </div>
+        {/* Version + Update */}
+        <VersionBadge variant="light" />
         {/* Multilingual Selector */}
         <div style={{ display: 'flex', gap: '4px', background: 'rgba(255,255,255,0.08)', padding: '4px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
           {Object.keys(flags).map(l => (

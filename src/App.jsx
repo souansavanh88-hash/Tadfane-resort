@@ -6,10 +6,12 @@ import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import ToastProvider from './components/ToastProvider';
 import ChangePasswordModal from './components/ChangePasswordModal';
+import ErrorBoundary from './components/ErrorBoundary';
 
 // ໂຫຼດແຕ່ລະໜ້າເມື່ອຕ້ອງການ (ເປີດເວັບໄວຂຶ້ນ ໂດຍສະເພາະໃນມືຖື)
 const GuestPage = lazy(() => import('./pages/GuestPage'));
 const GuestBookingConfirmationPage = lazy(() => import('./pages/GuestBookingConfirmationPage'));
+const GuestSelfBookingPage = lazy(() => import('./pages/GuestSelfBookingPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const CashierPage = lazy(() => import('./pages/CashierPage'));
 const BookingPage = lazy(() => import('./pages/BookingPage'));
@@ -61,15 +63,61 @@ function AppRoutes() {
     return params.get('login') === 'true' || params.get('admin') === 'true';
   });
 
+  // Reactive location search state (detects URL parameter changes when scanning new QR codes in Safari)
+  const [currentSearch, setCurrentSearch] = useState(() => (typeof window !== 'undefined' ? window.location.search : ''));
+
+  useEffect(() => {
+    const updateSearch = () => {
+      const s = typeof window !== 'undefined' ? window.location.search : '';
+      setCurrentSearch(prev => (prev !== s ? s : prev));
+    };
+
+    window.addEventListener('popstate', updateSearch);
+    window.addEventListener('focus', updateSearch);
+    window.addEventListener('pageshow', updateSearch);
+    document.addEventListener('visibilitychange', updateSearch);
+    const interval = setInterval(updateSearch, 300);
+
+    return () => {
+      window.removeEventListener('popstate', updateSearch);
+      window.removeEventListener('focus', updateSearch);
+      window.removeEventListener('pageshow', updateSearch);
+      document.removeEventListener('visibilitychange', updateSearch);
+      clearInterval(interval);
+    };
+  }, []);
+
   // Check if opened via guest booking share link (?booking=... or ?confirm=... or ?reg=...)
   const { publicBookingId, publicToken, encodedData } = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(currentSearch);
     return {
       publicBookingId: params.get('booking') || params.get('confirm') || params.get('reg'),
       publicToken: params.get('t') || '',
       encodedData: params.get('d') || '',
     };
-  }, []);
+  }, [currentSearch]);
+
+  // Check if opened via guest self-booking QR link (?guestBook=1)
+  const isGuestSelfBook = useMemo(() => {
+    const params = new URLSearchParams(currentSearch);
+    return params.get('guestBook') === '1';
+  }, [currentSearch]);
+
+  if (isGuestSelfBook) {
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <GuestSelfBookingPage
+          key={currentSearch || 'guestBook'}
+          searchParamsString={currentSearch}
+          onGoHome={() => {
+            const url = new URL(window.location.href);
+            url.search = '';
+            window.location.href = url.toString();
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   // Direct guest confirmation view for customer phone (bypasses staff login)
   if (publicBookingId) {
@@ -189,12 +237,14 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <AuthProvider>
-        <HotelProvider>
-          <AppRoutes />
-        </HotelProvider>
-      </AuthProvider>
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AuthProvider>
+          <HotelProvider>
+            <AppRoutes />
+          </HotelProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }

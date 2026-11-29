@@ -38,15 +38,19 @@ export default function LoginPage({ onGuestMode }) {
 
       <div style={{ width: '100%', maxWidth: '440px', position: 'relative', zIndex: 1 }}>
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
-          <div style={{
-            width: '72px', height: '72px',
-            background: 'linear-gradient(135deg, var(--primary), var(--primary-dark))',
-            borderRadius: '20px',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: '2rem',
-            margin: '0 auto 16px',
-            boxShadow: 'var(--shadow-glow)',
-          }}>🏨</div>
+          <img
+            src="/logo-icon.jpg"
+            alt="Tad Fane Resort"
+            style={{
+              width: '120px', height: '120px',
+              objectFit: 'contain',
+              background: '#fff',
+              borderRadius: '24px',
+              display: 'block',
+              margin: '0 auto 16px',
+              boxShadow: 'var(--shadow-glow)',
+            }}
+          />
           <h1 style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '4px' }}>
             ຣີສອດຕາດຟານ
           </h1>
@@ -172,6 +176,7 @@ function ServerErrorCard({ message, onRetry }) {
 
 // ======= ລືມລະຫັດຜ່ານ: ຕ້ອງໃຫ້ເຈົ້າຂອງຣີເຊັດໃຫ້ (ປອດໄພ) =======
 function ForgotPasswordInfo({ onClose }) {
+  const { isFirebase } = useAuth();
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: '480px' }}>
@@ -184,14 +189,24 @@ function ForgotPasswordInfo({ onClose }) {
             <strong>👤 ພະນັກງານ:</strong> ກະລຸນາແຈ້ງເຈົ້າຂອງ ຫຼື ຜູ້ຈັດການ ໃຫ້ຣີເຊັດລະຫັດໃຫ້ ທີ່
             <em> ຕັ້ງຄ່າ → ຜູ້ໃຊ້ງານ → ແກ້ໄຂ</em>. ເມື່ອເຂົ້າລະບົບຄັ້ງຕໍ່ໄປ ລະບົບຈະໃຫ້ຕັ້ງລະຫັດໃໝ່ເອງ.
           </p>
-          <p style={{ marginBottom: '8px' }}>
-            <strong>👑 ເຈົ້າຂອງ:</strong> ຣີເຊັດໄດ້ທີ່ເຄື່ອງ server ເທົ່ານັ້ນ (ເພື່ອຄວາມປອດໄພ):
-          </p>
-          <ol style={{ paddingLeft: '20px', marginBottom: '8px' }}>
-            <li>ປິດ server (ກົດ <code>Ctrl + C</code> ໃນໜ້າຕ່າງ Terminal)</li>
-            <li>ພິມ: <code>npm run reset-password -- ຊື່ຜູ້ໃຊ້</code></li>
-            <li>ໃສ່ລະຫັດໃໝ່ ແລ້ວເປີດ server ຄືນ: <code>npm start</code></li>
-          </ol>
+          {isFirebase ? (
+            <p style={{ marginBottom: '8px' }}>
+              <strong>👑 ເຈົ້າຂອງ:</strong> ໃຫ້ເຈົ້າຂອງອີກຄົນ (ຖ້າມີ) ຣີເຊັດໃຫ້ຕາມວິທີດຽວກັນ.
+              ຖ້າມີເຈົ້າຂອງຄົນດຽວ ກະລຸນາຕິດຕໍ່ຜູ້ດູແລລະບົບ (ຜູ້ທີ່ຕິດຕັ້ງເວັບ) ໃຫ້ຣີເຊັດຜ່ານ Firebase Console.
+              <br /><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>💡 ແນະນຳ: ສ້າງບັນຊີເຈົ້າຂອງໄວ້ 2 ບັນຊີ ເພື່ອປ້ອງກັນກໍລະນີນີ້.</span>
+            </p>
+          ) : (
+            <>
+              <p style={{ marginBottom: '8px' }}>
+                <strong>👑 ເຈົ້າຂອງ:</strong> ຣີເຊັດໄດ້ທີ່ເຄື່ອງ server ເທົ່ານັ້ນ (ເພື່ອຄວາມປອດໄພ):
+              </p>
+              <ol style={{ paddingLeft: '20px', marginBottom: '8px' }}>
+                <li>ປິດ server (ກົດ <code>Ctrl + C</code> ໃນໜ້າຕ່າງ Terminal)</li>
+                <li>ພິມ: <code>npm run reset-password -- ຊື່ຜູ້ໃຊ້</code></li>
+                <li>ໃສ່ລະຫັດໃໝ່ ແລ້ວເປີດ server ຄືນ: <code>npm start</code></li>
+              </ol>
+            </>
+          )}
         </div>
         <div className="modal-footer">
           <button className="btn btn-primary" onClick={onClose}>ເຂົ້າໃຈແລ້ວ</button>
