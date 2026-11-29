@@ -10,6 +10,8 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
     return new URLSearchParams(searchParamsString || (typeof window !== 'undefined' ? window.location.search : ''));
   }, [searchParamsString]);
 
+  const isNewScan = searchParams.get('new') === '1' || searchParams.get('fresh') === '1';
+
   const roomId = searchParams.get('roomId') || '';
   const roomIdsParam = searchParams.get('roomIds') || roomId;
   const initialCheckIn = searchParams.get('checkIn') || todayStr();
@@ -76,6 +78,14 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
   // Re-sync with localStorage whenever storageKey changes (e.g. when scanning a new room)
   useEffect(() => {
     if (!storageKey) return;
+    // When opened via fresh QR code from cashier (&new=1), always start clean and reset state
+    if (isNewScan) {
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {}
+      setCompletedBooking(null);
+      return;
+    }
     try {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
@@ -115,7 +125,7 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
       console.warn('Failed to parse saved booking', e);
       setCompletedBooking(null);
     }
-  }, [storageKey]);
+  }, [storageKey, isNewScan]);
 
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -478,6 +488,32 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
               onClick={() => handleNotifyWhatsApp(liveBooking)}
             >
               💬 ສົ່ງຫຼັກຖານໂອນເງິນຜ່ານ WhatsApp
+            </button>
+
+            {/* BUTTON TO RE-ENTER OR ENTER A NEW BOOKING */}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{
+                width: '100%',
+                padding: '10px',
+                fontWeight: 700,
+                fontSize: '0.84rem',
+                borderRadius: '10px',
+                background: '#f1f5f9',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+                marginBottom: '10px',
+              }}
+              onClick={() => {
+                try {
+                  if (storageKey) localStorage.removeItem(storageKey);
+                } catch {}
+                setCompletedBooking(null);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              ✍️ ປ້ອນຂໍ້ມູນໃໝ່ / ແກ້ໄຂຂໍ້ມູນ (New Entry / Edit)
             </button>
 
             {/* BUTTON TO BOOK NEXT / ANOTHER ROOM */}

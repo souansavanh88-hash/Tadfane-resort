@@ -39,7 +39,7 @@ export default function GuestSelfEntryModal({
     const base = window.location.origin;
     const rId = room?.number || room?.id || '';
     const rIds = (allRooms.length > 1 ? allRooms.map(r => r.number || r.id).join(',') : rId);
-    return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`;
+    return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&new=1`;
   }, [room, allRooms, checkIn, checkOut]);
 
   const qrImageUrl = useMemo(() => {
