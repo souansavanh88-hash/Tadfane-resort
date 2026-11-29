@@ -44,11 +44,14 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
     return null;
   }, [overrideRoom, selectedRooms, roomId, rooms]);
 
-  // Storage key is unique per room number and check-in date
+  const sid = searchParams.get('sid') || '';
+
+  // Storage key is unique per session token (so every generated QR code is completely independent)
   const storageKey = useMemo(() => {
+    if (sid) return `tadfane_self_book_sid_${sid}`;
     const keyId = targetRoom?.number || targetRoom?.id || roomId || 'room';
     return `tadfane_self_book_${keyId}_${initialCheckIn}`;
-  }, [targetRoom, roomId, initialCheckIn]);
+  }, [sid, targetRoom, roomId, initialCheckIn]);
 
   const [completedBooking, setCompletedBooking] = useState(null);
   const [form, setForm] = useState({

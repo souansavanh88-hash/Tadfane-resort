@@ -23,11 +23,17 @@ export default function GuestSelfEntryModal({
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completedBooking, setCompletedBooking] = useState(null);
+  const [sessionToken, setSessionToken] = useState(() => Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
 
   const activeRooms = useMemo(() => {
     if (!useAllRooms || allRooms.length <= 1) return room ? [room] : [];
     return allRooms;
   }, [useAllRooms, allRooms, room]);
+
+  // Generate a brand new unique session token whenever room, activeRooms or dates change
+  useEffect(() => {
+    setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
+  }, [room?.id, activeRooms.length, checkIn, checkOut]);
 
   const [form, setForm] = useState({
     guestName: '',
@@ -39,14 +45,14 @@ export default function GuestSelfEntryModal({
 
   const [errors, setErrors] = useState({});
 
-  // QR Code Link for customer phone
+  // QR Code Link for customer phone — always unique via sessionToken so scanning never collides with previous sessions
   const guestLink = useMemo(() => {
     if (typeof window === 'undefined') return '';
     const base = window.location.origin;
     const rId = room?.number || room?.id || '';
     const rIds = (activeRooms.length > 1 ? activeRooms.map(r => r.number || r.id).join(',') : rId);
-    return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&new=1`;
-  }, [room, activeRooms, checkIn, checkOut]);
+    return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&sid=${sessionToken}&new=1`;
+  }, [room, activeRooms, checkIn, checkOut, sessionToken]);
 
   const qrImageUrl = useMemo(() => {
     return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=8&data=${encodeURIComponent(guestLink)}`;
@@ -452,13 +458,34 @@ export default function GuestSelfEntryModal({
                   borderRadius: '14px',
                   border: '1.5px solid var(--border)',
                   boxShadow: '0 6px 16px rgba(0,0,0,0.08)',
-                  marginBottom: '16px',
+                  marginBottom: '10px',
                 }}>
                   <img
                     src={qrImageUrl}
                     alt="Scan to Book QR Code"
                     style={{ width: '220px', height: '220px', display: 'block' }}
                   />
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    style={{
+                      fontSize: '0.74rem',
+                      padding: '4px 12px',
+                      fontWeight: 700,
+                      borderRadius: '8px',
+                      background: '#fff',
+                    }}
+                    onClick={() => {
+                      setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
+                      toast('✨ ສ້າງ QR Code ຊຸດໃໝ່ຮຽບຮ້ອຍແລ້ວ (ລະຫັດບໍ່ຊ້ຳກັນ)!', 'success');
+                    }}
+                    title="ກົດເພື່ອສ້າງ QR Code ຊຸດໃໝ່ທີ່ບໍ່ຊ້ຳກັບອັນເກົ່າ"
+                  >
+                    🔄 ສ້າງ QR Code ຊຸດໃໝ່ (Generate Fresh QR)
+                  </button>
                 </div>
 
                 <div style={{
