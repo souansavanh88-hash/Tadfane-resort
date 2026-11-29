@@ -215,6 +215,9 @@ export default function PrintReceipt({
       <div
         className="no-print"
         style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -223,7 +226,8 @@ export default function PrintReceipt({
           padding: '10px 12px',
           backgroundColor: '#f8fafc',
           borderRadius: '10px',
-          border: '1px solid #e2e8f0',
+          border: '1px solid #cbd5e1',
+          boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
         }}
       >
         {/* Row 1: Language Switcher + Save PDF */}
