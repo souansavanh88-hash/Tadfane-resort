@@ -1605,9 +1605,16 @@ export default function CashierPage({ navigate }) {
                   <span style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                     {L('ຍອດຕ້ອງຊຳລະ:', 'Total Due:')}
                   </span>
-                  <span style={{ fontSize: '1.45rem', fontWeight: 900, color: '#183D2D' }}>
-                    {formatCurrency(dueNow)}
-                  </span>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#183D2D' }}>
+                      {formatCurrency(dueNow)}
+                    </div>
+                    {dueNow > 0 && (
+                      <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 700, marginTop: '2px' }}>
+                        ≈ {new Intl.NumberFormat('en-US').format(Math.round(dueNow / 700))} ฿ | ${(dueNow / 21500).toFixed(2)}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <button

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useHotel } from '../context/HotelContext';
-import { formatCurrency, ROOM_TYPES } from '../data/initialData';
+import { ROOM_TYPES } from '../data/initialData';
 
 const ROOM_TYPES_EN = {
   single: 'Single Room',
@@ -33,6 +33,24 @@ const PAY_METHOD_LABELS = {
   card: { lo: 'ບັດ', en: 'Card' },
 };
 
+const FX_STORAGE_KEY = 'tadfane_fx_rates';
+
+function loadFxRates() {
+  try {
+    const raw = localStorage.getItem(FX_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        thb: Number(parsed.thb) > 0 ? Number(parsed.thb) : 700,
+        usd: Number(parsed.usd) > 0 ? Number(parsed.usd) : 21500,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { thb: 700, usd: 21500 };
+}
+
 function formatDateEn(dateStr) {
   if (!dateStr) return '-';
   const d = new Date(dateStr);
@@ -58,11 +76,59 @@ export default function PrintReceipt({
 }) {
   const { hotelInfo, lang } = useHotel();
   const [receiptMode, setReceiptMode] = useState(() => (lang === 'en' ? 'en' : 'bi')); // 'bi' | 'en' | 'lo'
+  const [currency, setCurrency] = useState('lak'); // 'lak' | 'thb' | 'usd' | 'all'
+  const [fxRates, setFxRates] = useState(loadFxRates);
+  const [showFxEdit, setShowFxEdit] = useState(false);
+
+  const thbRate = Number(fxRates.thb) > 0 ? Number(fxRates.thb) : 700;
+  const usdRate = Number(fxRates.usd) > 0 ? Number(fxRates.usd) : 21500;
+
+  const updateFx = (key, val) => {
+    const num = Number(val);
+    setFxRates(prev => {
+      const next = { ...prev, [key]: Number.isFinite(num) && num > 0 ? num : prev[key] };
+      try {
+        localStorage.setItem(FX_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const txt = (lo, en) => {
     if (receiptMode === 'en') return en;
     if (receiptMode === 'lo') return lo;
     return `${lo} / ${en}`;
+  };
+
+  const renderMoney = (lakAmount, isNegative = false) => {
+    const rawNum = Number(lakAmount) || 0;
+    const isNeg = isNegative || rawNum < 0;
+    const amt = Math.abs(rawNum);
+    const sign = isNeg && amt > 0 ? '-' : '';
+
+    if (currency === 'thb') {
+      const thbVal = Math.round(amt / thbRate);
+      return `${sign}${new Intl.NumberFormat('en-US').format(thbVal)} ฿`;
+    }
+    if (currency === 'usd') {
+      const usdVal = (amt / usdRate).toFixed(2);
+      return `${sign}$${usdVal}`;
+    }
+    if (currency === 'all') {
+      const thbVal = Math.round(amt / thbRate);
+      const usdVal = (amt / usdRate).toFixed(2);
+      return (
+        <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', lineHeight: 1.25 }}>
+          <span>{sign}{new Intl.NumberFormat('lo-LA').format(amt)} ₭</span>
+          <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 500 }}>
+            ≈ {sign}{new Intl.NumberFormat('en-US').format(thbVal)} ฿ | {sign}${usdVal}
+          </span>
+        </span>
+      );
+    }
+    return `${sign}${new Intl.NumberFormat('lo-LA').format(amt)} ₭`;
   };
 
   const now = new Date();
@@ -145,44 +211,164 @@ export default function PrintReceipt({
 
   return (
     <div className="receipt-printable">
-      {/* Receipt Language Switcher & Save PDF Button (Hidden when printing) */}
+      {/* Receipt Language, Currency Switcher & Save PDF Button (Hidden when printing) */}
       <div
         className="no-print"
         style={{
           display: 'flex',
-          justifyContent: 'center',
+          flexDirection: 'column',
           alignItems: 'center',
-          gap: '6px',
-          marginBottom: '12px',
-          flexWrap: 'wrap',
+          gap: '8px',
+          marginBottom: '14px',
+          padding: '10px 12px',
+          backgroundColor: '#f8fafc',
+          borderRadius: '10px',
+          border: '1px solid #e2e8f0',
         }}
       >
-        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-          🌐 ພາສາໃນໃບບິນ / Receipt Language:
-        </span>
-        {[
-          { key: 'bi', label: '🇱🇦+🇬🇧 2 ພາສາ (Lao + EN)' },
-          { key: 'en', label: '🇬🇧 English Only' },
-          { key: 'lo', label: '🇱🇦 ພາສາລາວ' },
-        ].map(opt => (
-          <button
-            key={opt.key}
-            type="button"
-            className={`btn btn-sm ${receiptMode === opt.key ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ fontSize: '0.74rem', padding: '4px 10px' }}
-            onClick={() => setReceiptMode(opt.key)}
-          >
-            {opt.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          style={{ fontSize: '0.74rem', padding: '4px 10px', fontWeight: 700 }}
-          onClick={() => window.print()}
+        {/* Row 1: Language Switcher + Save PDF */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+            flexWrap: 'wrap',
+            width: '100%',
+          }}
         >
-          📄 ບັນທຶກເປັນ PDF
-        </button>
+          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+            🌐 ພາສາໃນໃບບິນ:
+          </span>
+          {[
+            { key: 'bi', label: '🇱🇦+🇬🇧 2 ພາສາ' },
+            { key: 'en', label: '🇬🇧 English' },
+            { key: 'lo', label: '🇱🇦 ລາວ' },
+          ].map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              className={`btn btn-sm ${receiptMode === opt.key ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '0.74rem', padding: '4px 9px' }}
+              onClick={() => setReceiptMode(opt.key)}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            style={{ fontSize: '0.74rem', padding: '4px 12px', fontWeight: 700, marginLeft: '4px' }}
+            onClick={() => window.print()}
+          >
+            📄 ບັນທຶກເປັນ PDF
+          </button>
+        </div>
+
+        {/* Row 2: Currency Switcher (₭ LAK, ฿ THB, $ USD, All) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+            flexWrap: 'wrap',
+            width: '100%',
+            paddingTop: '6px',
+            borderTop: '1px dashed #cbd5e1',
+          }}
+        >
+          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>
+            💵 ສະກຸນເງິນ / Currency:
+          </span>
+          {[
+            { key: 'lak', label: '₭ ກີບ (LAK)' },
+            { key: 'thb', label: '฿ ບາດ (THB)' },
+            { key: 'usd', label: '$ ໂດລາ (USD)' },
+            { key: 'all', label: '🌐 ທຸກສະກຸນ (All 3)' },
+          ].map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              className={`btn btn-sm ${currency === opt.key ? 'btn-success' : 'btn-secondary'}`}
+              style={{
+                fontSize: '0.76rem',
+                padding: '4px 10px',
+                fontWeight: currency === opt.key ? 800 : 500,
+                boxShadow: currency === opt.key ? '0 2px 6px rgba(22, 163, 74, 0.3)' : 'none',
+              }}
+              onClick={() => setCurrency(opt.key)}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary"
+            style={{ fontSize: '0.72rem', padding: '3px 8px', marginLeft: '2px' }}
+            onClick={() => setShowFxEdit(prev => !prev)}
+            title="ແກ້ໄຂອັດຕາແລກປ່ຽນ"
+          >
+            ⚙️ ເຣດເງິນ {showFxEdit ? '▲' : '▼'}
+          </button>
+        </div>
+
+        {/* Optional Row 3: FX Rates Editor */}
+        {showFxEdit && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              padding: '6px 12px',
+              backgroundColor: '#fff',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
+              fontSize: '0.78rem',
+              flexWrap: 'wrap',
+              width: '100%',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontWeight: 700, color: '#334155' }}>🇹🇭 1 ฿ =</span>
+              <input
+                type="number"
+                value={fxRates.thb}
+                onChange={(e) => updateFx('thb', e.target.value)}
+                style={{
+                  width: '75px',
+                  padding: '2px 6px',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '4px',
+                  fontWeight: 700,
+                  textAlign: 'right',
+                }}
+              />
+              <span style={{ fontWeight: 600 }}>₭</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontWeight: 700, color: '#334155' }}>🇺🇸 1 $ =</span>
+              <input
+                type="number"
+                value={fxRates.usd}
+                onChange={(e) => updateFx('usd', e.target.value)}
+                style={{
+                  width: '85px',
+                  padding: '2px 6px',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '4px',
+                  fontWeight: 700,
+                  textAlign: 'right',
+                }}
+              />
+              <span style={{ fontWeight: 600 }}>₭</span>
+            </div>
+            <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+              💾 ບັນທຶກອັດຕະໂນມັດ (Auto-saved)
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="receipt" id="receipt-content">
@@ -208,6 +394,24 @@ export default function PrintReceipt({
               `====[ ${receiptMode === 'en' ? activeTitle.en : activeTitle.lo} ]====`
             )}
           </div>
+          {currency !== 'lak' && (
+            <div
+              style={{
+                marginTop: '6px',
+                padding: '4px 8px',
+                backgroundColor: '#f1f5f9',
+                borderRadius: '4px',
+                border: '1px dashed #cbd5e1',
+                fontSize: '11px',
+                fontWeight: 700,
+                color: '#1e293b',
+              }}
+            >
+              {currency === 'thb' && `💱 ${txt('ສະກຸນເງິນ: ບາດ (THB)', 'Currency: THB (Thai Baht)')} • 1฿ = ${new Intl.NumberFormat('en-US').format(thbRate)}₭`}
+              {currency === 'usd' && `💱 ${txt('ສະກຸນເງິນ: ໂດລາ (USD)', 'Currency: USD (US Dollar)')} • 1$ = ${new Intl.NumberFormat('en-US').format(usdRate)}₭`}
+              {currency === 'all' && `💱 ${txt('ສະແດງ 3 ສະກຸນເງິນ (LAK / THB / USD)', 'Multi-Currency (LAK / THB / USD)')}`}
+            </div>
+          )}
         </div>
 
         <hr className="receipt-divider" />
@@ -241,24 +445,27 @@ export default function PrintReceipt({
               <span>
                 • {txt(`ຫ້ອງ ${gr.number}`, `Rm ${gr.number}`)} ({ROOM_TYPES_EN[gr.type] || gr.type}) × {nights}N
               </span>
-              <span>{formatCurrency(Number(gr.price || 0) * nights)}</span>
+              <span>{renderMoney(Number(gr.price || 0) * nights)}</span>
             </div>
           ))
         ) : (
           <div className="receipt-row">
             <span>{txt(`ຄ່າຫ້ອງ (${nights} ຄືນ)`, `Room (${nights}N)`)}</span>
-            <span>{formatCurrency(unitPrice * nights)}</span>
+            <span>{renderMoney(unitPrice * nights)}</span>
           </div>
         )}
         {Number(booking?.groupDiscount ?? booking?.discount) > 0 && (
-          <div className="receipt-row"><span>{txt('ສ່ວນຫຼຸດ', 'Discount')}</span><span>-{formatCurrency(booking?.groupDiscount ?? booking?.discount)}</span></div>
+          <div className="receipt-row">
+            <span>{txt('ສ່ວນຫຼຸດ', 'Discount')}</span>
+            <span>{renderMoney(booking?.groupDiscount ?? booking?.discount, true)}</span>
+          </div>
         )}
 
         {/* Extra charges */}
         {validExtras.map((e, i) => (
           <div key={i} className="receipt-row">
             <span>{e.desc}</span>
-            <span>{formatCurrency(Number(e.amount))}</span>
+            <span>{renderMoney(Number(e.amount))}</span>
           </div>
         ))}
 
@@ -266,39 +473,52 @@ export default function PrintReceipt({
 
         <div className="receipt-row receipt-total">
           <span>{txt('ຍອດລວມທັງໝົດ', 'Grand Total')}</span>
-          <span>{formatCurrency(displayTotal)}</span>
+          <span>{renderMoney(displayTotal)}</span>
         </div>
 
         {!isCheckout && (
           <>
             {splitDepositCheckin ? (
               <>
-                <div className="receipt-row"><span>{txt('ເງິນມັດຈຳກ່ອນໜ້າ', 'Prior Deposit')}</span><span>-{formatCurrency(depositAmt)}</span></div>
+                <div className="receipt-row">
+                  <span>{txt('ເງິນມັດຈຳກ່ອນໜ້າ', 'Prior Deposit')}</span>
+                  <span>{renderMoney(depositAmt, true)}</span>
+                </div>
                 <div className="receipt-row">
                   <span>{txt('ຮັບຊຳລະ', 'Paid')} ({methodText})</span>
-                  <span>{formatCurrency(remPaidAmt)}</span>
+                  <span>{renderMoney(remPaidAmt)}</span>
                 </div>
               </>
             ) : (
               totalPaid > 0 && (
                 <div className="receipt-row">
                   <span>{txt('ຊຳລະແລ້ວ', 'Paid')} ({methodText})</span>
-                  <span>{formatCurrency(totalPaid)}</span>
+                  <span>{renderMoney(totalPaid)}</span>
                 </div>
               )
             )}
             {cashReceived > 0 && method === 'cash' && (
               <>
-                <div className="receipt-row"><span>{txt('ຮັບເງິນສົດ', 'Cash Received')}</span><span>{formatCurrency(cashReceived)}</span></div>
-                <div className="receipt-row"><span>{txt('ເງິນທອນ', 'Change')}</span><span>{formatCurrency(computedChange)}</span></div>
+                <div className="receipt-row">
+                  <span>{txt('ຮັບເງິນສົດ', 'Cash Received')}</span>
+                  <span>{renderMoney(cashReceived)}</span>
+                </div>
+                <div className="receipt-row">
+                  <span>{txt('ເງິນທອນ', 'Change')}</span>
+                  <span>{renderMoney(computedChange)}</span>
+                </div>
               </>
             )}
             <div className="receipt-row" style={{ fontWeight: 'bold' }}>
               <span>{txt('ຍອດຄ້າງຈ່າຍ', 'Balance Due')}</span>
               <span>
-                {outstanding > 0
-                  ? formatCurrency(outstanding)
-                  : `0 ₭ (${txt('ຊຳລະຄົບ', 'Paid in Full')})`}
+                {outstanding > 0 ? (
+                  renderMoney(outstanding)
+                ) : (
+                  <>
+                    {renderMoney(0)} ({txt('ຊຳລະຄົບ', 'Paid in Full')})
+                  </>
+                )}
               </span>
             </div>
           </>
@@ -307,21 +527,27 @@ export default function PrintReceipt({
         {isCheckout && (
           <>
             {depositAmt > 0 && (
-              <div className="receipt-row"><span>{txt('ເງິນມັດຈຳ', 'Deposit')}</span><span>-{formatCurrency(depositAmt)}</span></div>
+              <div className="receipt-row">
+                <span>{txt('ເງິນມັດຈຳ', 'Deposit')}</span>
+                <span>{renderMoney(depositAmt, true)}</span>
+              </div>
             )}
             {remPaidAmt > 0 && (
-              <div className="receipt-row"><span>{txt('ຊຳລະຕອນ Check-in', 'Paid at Check-in')}</span><span>-{formatCurrency(remPaidAmt)}</span></div>
+              <div className="receipt-row">
+                <span>{txt('ຊຳລະຕອນ Check-in', 'Paid at Check-in')}</span>
+                <span>{renderMoney(remPaidAmt, true)}</span>
+              </div>
             )}
             {checkoutPaidAmt > 0 && (
               <div className="receipt-row">
                 <span>{txt('ຮັບຊຳລະ', 'Paid')} ({methodText})</span>
-                <span>{formatCurrency(checkoutPaidAmt)}</span>
+                <span>{renderMoney(checkoutPaidAmt)}</span>
               </div>
             )}
             <hr className="receipt-divider" />
             <div className="receipt-row receipt-total">
               <span>{txt('ຍອດທີ່ຊຳລະທັງໝົດ', 'Total Paid')}</span>
-              <span>{formatCurrency(totalPaid)}</span>
+              <span>{renderMoney(totalPaid)}</span>
             </div>
           </>
         )}
@@ -332,6 +558,13 @@ export default function PrintReceipt({
           {receiptMode !== 'en' && <div>ຂອບໃຈທີ່ໃຊ້ບໍລິການ!</div>}
           {receiptMode !== 'lo' && <div>Thank you for your stay!</div>}
           {hotelInfo?.phone && <div>📞 {hotelInfo.phone}</div>}
+          {currency !== 'lak' && (
+            <div style={{ marginTop: '5px', fontSize: '10px', color: '#64748b' }}>
+              * {receiptMode === 'en'
+                  ? `Rate: 1 THB = ${new Intl.NumberFormat('en-US').format(thbRate)} LAK | 1 USD = ${new Intl.NumberFormat('en-US').format(usdRate)} LAK`
+                  : `ອັດຕາແລກປ່ຽນ: 1 ฿ = ${new Intl.NumberFormat('en-US').format(thbRate)} ₭ | 1 $ = ${new Intl.NumberFormat('en-US').format(usdRate)} ₭`} *
+            </div>
+          )}
           <div style={{ marginTop: '8px', fontSize: '10px' }}>
             * {txt('ໃບບິນນີ້ເປັນຫຼັກຖານການຊຳລະ', 'Official Proof of Payment')} *
           </div>
