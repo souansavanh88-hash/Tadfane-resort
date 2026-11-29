@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useAuth } from '../context/AuthContext';
-import { ROOM_TYPES, AMENITIES_LIST, formatCurrency, otherServicesList, todayStr, addDays } from '../data/initialData';
+import { ROOM_TYPES, AMENITIES_LIST, formatCurrency, daysBetween, otherServicesList, todayStr, addDays } from '../data/initialData';
 import { TRANSLATIONS, nationalitiesList } from '../data/translations';
 import PrintReceipt from '../components/PrintReceipt';
 import VersionBadge, { APP_VERSION, APP_BUILD } from '../components/VersionBadge';

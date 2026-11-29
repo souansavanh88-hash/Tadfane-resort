@@ -45,21 +45,27 @@ export default class ErrorBoundary extends React.Component {
               ລະບົບບໍ່ສາມາດສະແດງໜ້ານີ້ໄດ້ໃນຂະນະນີ້ ກະລຸນາກົດໂຫຼດຄືນໃໝ່ ຫຼື ກັບຄືນສູ່ໜ້າຫຼັກ
             </p>
             {this.state.error && (
-              <details style={{
+              <div style={{
                 textAlign: 'left',
-                background: '#f1f5f9',
-                padding: '10px 14px',
-                borderRadius: '8px',
-                fontSize: '0.75rem',
-                color: '#dc2626',
+                background: '#fef2f2',
+                border: '1.5px solid #f87171',
+                padding: '14px 16px',
+                borderRadius: '10px',
+                fontSize: '0.82rem',
+                color: '#991b1b',
                 marginBottom: '20px',
-                cursor: 'pointer'
+                overflowX: 'auto',
+                boxShadow: '0 2px 8px rgba(220, 38, 38, 0.08)'
               }}>
-                <summary style={{ fontWeight: 600, color: '#475569' }}>ລາຍລະອຽດຂໍ້ຜິດພາດ (Debug Info)</summary>
-                <pre style={{ marginTop: '8px', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                  {String(this.state.error?.message || this.state.error)}
-                </pre>
-              </details>
+                <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '6px', color: '#b91c1c' }}>
+                  ⚠️ {String(this.state.error?.name || 'Error')}: {String(this.state.error?.message || this.state.error)}
+                </div>
+                {this.state.error?.stack && (
+                  <pre style={{ margin: 0, fontSize: '0.72rem', color: '#7f1d1d', whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontFamily: 'monospace' }}>
+                    {this.state.error.stack}
+                  </pre>
+                )}
+              </div>
             )}
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
               <button
