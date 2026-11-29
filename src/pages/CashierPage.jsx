@@ -10,6 +10,7 @@ import {
   STATUS_LABELS,
   PAYMENT_METHODS,
   formatCurrency,
+  sortRoomsByNumber,
   formatDate,
   daysBetween,
   todayStr,
@@ -146,7 +147,7 @@ export default function CashierPage({ navigate }) {
   }, [viewDate, shiftCloses]);
 
   const roomEntries = useMemo(() => {
-    return rooms.map(room => {
+    return sortRoomsByNumber(rooms).map(room => {
       const info = getRoomStatusOnDate(room.id, viewDate);
       return { room, status: info.status, booking: info.booking };
     });

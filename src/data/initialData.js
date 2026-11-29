@@ -329,6 +329,17 @@ export const generateBookingId = () => {
   return `BK${y}${m}${d}-${r}`;
 };
 
+export const sortRoomsByNumber = (list) => {
+  if (!Array.isArray(list)) return [];
+  return [...list].sort((a, b) => {
+    const numA = String(a?.number || a?.id || '');
+    const numB = String(b?.number || b?.id || '');
+    const cmp = numA.localeCompare(numB, undefined, { numeric: true, sensitivity: 'base' });
+    if (cmp !== 0) return cmp;
+    return numA.localeCompare(numB);
+  });
+};
+
 export const formatCurrency = (amount) => {
   if (!amount && amount !== 0) return '0 ₭';
   return new Intl.NumberFormat('lo-LA').format(amount) + ' ₭';

@@ -1,7 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   initialHotelInfo, initialActivities, generateBookingId, generatePublicToken,
-  BLOCKING_STATUSES, todayStr,
+  BLOCKING_STATUSES, todayStr, sortRoomsByNumber,
 } from '../data/initialData';
 import { TRANSLATIONS } from '../data/translations';
 import { logAudit } from '../utils/audit';
@@ -174,7 +174,10 @@ export function HotelProvider({ children }) {
   }, [isStaff, currentUser?.role]);
 
   // ================== VIEW VALUES ==================
-  const rooms = isStaff ? syncedRooms : (catalog?.rooms || []);
+  const rooms = useMemo(() => {
+    const raw = isStaff ? syncedRooms : (catalog?.rooms || []);
+    return sortRoomsByNumber(raw);
+  }, [isStaff, syncedRooms, catalog?.rooms]);
   const bookings = isStaff ? syncedBookings : (catalog?.busy || []);
   const activityList = isStaff ? syncedActivities : (catalog?.guestActivities || []);
   const guestActivities = activityList.length ? activityList : initialActivities;

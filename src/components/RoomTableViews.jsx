@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   ROOM_TYPES, BLOCKING_STATUSES,
-  formatCurrency, todayStr, addDays, toLocalDateStr
+  formatCurrency, todayStr, addDays, toLocalDateStr, sortRoomsByNumber
 } from '../data/initialData';
 import { exportToCsv } from '../utils/exportCsv';
 
@@ -89,12 +89,6 @@ function getWeekdayLabel(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   return WEEKDAY_LO[dt.getDay()] || '';
-}
-
-function sortRoomsByNumber(list) {
-  return [...list].sort((a, b) =>
-    String(a.number).localeCompare(String(b.number), undefined, { numeric: true })
-  );
 }
 
 function shiftYearMonth(ym, delta) {
