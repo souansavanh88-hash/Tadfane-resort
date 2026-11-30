@@ -23,6 +23,11 @@ import {
   getTelegramSettings,
 } from '../services/cloud';
 import { computeStayPrice } from './pricing';
+import {
+  saveEmergencyBooking,
+  markEmergencyBookingSynced,
+  markEmergencyBookingDeleted,
+} from './bookingProtection';
 
 const OUTBOX_KEY = 'hotel_outbox';
 const BATCH = 25;
@@ -42,6 +47,13 @@ let running = false;
 let isFirebaseMode = false;
 let fbUnsubscribers = [];
 let actor = null; // ຜູ້ໃຊ້ທີ່ກຳລັງເຂົ້າລະບົບ (Cloud mode)
+
+// 🛡️ ຈັດການ in-flight writes ເພື່ອບໍ່ໃຫ້ snapshot ຈາກ server ຂຽນທັບຂໍ້ມູນທີ່ກຳລັງບັນທຶກ (ກັນຂໍ້ມູນຫາຍ ແລະ ເດັ້ງ)
+const pendingLocalWrites = new Map(); // coll -> Map(id -> item)
+function getPendingColl(coll) {
+  if (!pendingLocalWrites.has(coll)) pendingLocalWrites.set(coll, new Map());
+  return pendingLocalWrites.get(coll);
+}
 
 export function setFirebaseMode(val) {
   isFirebaseMode = !!val;
@@ -185,14 +197,34 @@ export function pushOps(coll, ops) {
   state.collections[coll] = applyOps(prevList, ops);
   if (isFirebaseMode) {
     const fsColl = DATA_COLLECTIONS[coll] || coll;
+    const pendingMap = getPendingColl(coll);
     for (const o of ops) {
       if (o.op === 'upsert' && o.item && o.item.id != null) {
+        // 🛡️ ບັນທຶກສຳຮອງສຸກເສີນລົງ localStorage ທັນທີ (ກັນເນັດຫຼຸດ/ເຄື່ອງດັບ)
+        if (coll === 'bookings') {
+          saveEmergencyBooking(o.item);
+        }
+        pendingMap.set(String(o.item.id), o.item);
+
         // ຂຽນທັບທັງເອກະສານ (ບໍ່ merge) ເພື່ອໃຫ້ຊ່ອງທີ່ຖືກລຶບອອກ ຫາຍໄປແທ້
         setDoc(doc(db, fsColl, String(o.item.id)), o.item)
-          .then(() => { if (coll === 'bookings') afterBookingWrite(o.item); })
-          .catch(cloudWriteFailed);
+          .then(() => {
+            pendingMap.delete(String(o.item.id));
+            if (coll === 'bookings') {
+              markEmergencyBookingSynced(o.item.id);
+              afterBookingWrite(o.item);
+            }
+          })
+          .catch((err) => {
+            pendingMap.delete(String(o.item.id));
+            cloudWriteFailed(err);
+          });
       } else if (o.op === 'delete' && o.id != null) {
         const prev = prevList.find(x => x.id === o.id);
+        pendingMap.delete(String(o.id));
+        if (coll === 'bookings') {
+          markEmergencyBookingDeleted(o.id);
+        }
         deleteDoc(doc(db, fsColl, String(o.id)))
           .then(() => { if (coll === 'bookings' && prev) afterBookingWrite(prev, { deleted: true }); })
           .catch(cloudWriteFailed);
@@ -403,7 +435,19 @@ function startFirebaseListeners() {
     for (const key of keys) {
       let first = true;
       const un = onSnapshot(collection(db, DATA_COLLECTIONS[key]), { includeMetadataChanges: false }, (snapshot) => {
-        const items = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+        const remoteItems = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+        const remoteIds = new Set(remoteItems.map(x => String(x.id)));
+        const pendingMap = getPendingColl(key);
+
+        // ລຶບລາຍການທີ່ຢືນຢັນແລ້ວອອກຈາກ pending writes
+        for (const id of remoteIds) {
+          if (pendingMap.has(id)) pendingMap.delete(id);
+        }
+
+        // 🛡️ ປະສານຂໍ້ມູນ: ຮັກສາລາຍການທີ່ກຳລັງບັນທຶກ (in-flight) ບໍ່ໃຫ້ຫາຍໄປ ຫຼື ເດັ້ງອອກ
+        const inFlight = Array.from(pendingMap.values());
+        const items = inFlight.length > 0 ? [...inFlight, ...remoteItems] : remoteItems;
+
         state.collections[key] = items;
         emit(key, 'replace', items);
         if (key === 'bookings' || key === 'activitySales') watchForOnlineItems(key, snapshot, first);

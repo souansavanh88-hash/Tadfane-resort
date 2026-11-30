@@ -334,6 +334,7 @@ export default function CheckInRegistrationModal({
   const [showSigPad, setShowSigPad] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showIdPreview, setShowIdPreview] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [receiptState, setReceiptState] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -580,159 +581,180 @@ export default function CheckInRegistrationModal({
   };
 
   const handleSaveOrCheckIn = (mode = 'confirm') => {
+    if (isSubmitting) return;
+
     if (!composedFullName) {
       toast('⚠️ ກະລຸນາໃສ່ຊື່ລູກຄ້າ (First / Last Name)', 'error');
       return;
     }
 
-    const patch = buildRegistrationPatch();
+    setIsSubmitting(true);
+    try {
+      const patch = buildRegistrationPatch();
 
-    // Case 1: New Walk-in Check-in directly from iPad Registration Form
-    if (isWalkInNew) {
-      if (!form.roomId) {
-        toast('⚠️ ກະລຸນາເລືອກຫ້ອງພັກ', 'error');
-        return;
-      }
-      if (!form.checkIn || !form.checkOut || form.checkIn >= form.checkOut) {
-        toast('⚠️ ວັນທີເຂົ້າ-ອອກບໍ່ຖືກຕ້ອງ', 'error');
-        return;
-      }
-      if (!isRoomAvailableForDates(form.roomId, form.checkIn, form.checkOut)) {
-        toast(`⚠️ ຫ້ອງ ${activeRoom?.number || form.roomId} ບໍ່ວ່າງໃນຊ່ວງວັນທີນີ້`, 'error');
-        return;
-      }
-      const accountingMethod = mapPayMethodForAccounting(form.regPayMethod);
-      const paidNow = Number(collectAmount || 0);
-      const isMulti = groupRooms && groupRooms.length > 1;
-      const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
-      let primaryCreated = null;
+      // Case 1: New Walk-in Check-in directly from iPad Registration Form
+      if (isWalkInNew) {
+        if (!form.roomId) {
+          toast('⚠️ ກະລຸນາເລືອກຫ້ອງພັກ', 'error');
+          return;
+        }
+        if (!form.checkIn || !form.checkOut || form.checkIn >= form.checkOut) {
+          toast('⚠️ ວັນທີເຂົ້າ-ອອກບໍ່ຖືກຕ້ອງ', 'error');
+          return;
+        }
+        if (!isRoomAvailableForDates(form.roomId, form.checkIn, form.checkOut)) {
+          toast(`⚠️ ຫ້ອງ ${activeRoom?.number || form.roomId} ບໍ່ວ່າງໃນຊ່ວງວັນທີນີ້`, 'error');
+          return;
+        }
+        const accountingMethod = mapPayMethodForAccounting(form.regPayMethod);
+        const paidNow = Number(collectAmount || 0);
+        const isMulti = groupRooms && groupRooms.length > 1;
+        const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
 
-      if (isMulti) {
-        groupRooms.forEach((g, idx) => {
-          const rmObj = rooms.find(r => r.id === g.roomId) || activeRoom;
-          const rmPrice = Number(g.price || rmObj?.price || 0);
-          const rmTotal = rmPrice * nights;
-          const rmPaid = idx === 0 ? paidNow : 0;
-          const b = createBooking({
+        // 🛡️ ກວດສອບຄວາມວ່າງຂອງທຸກໆຫ້ອງໃນກຸ່ມ (ກັນຈອງຊ້ອນ ແລະ ເດັ້ງເຂົ້າເອງ 100%)
+        if (isMulti) {
+          for (const g of groupRooms) {
+            if (!isRoomAvailableForDates(g.roomId, form.checkIn, form.checkOut)) {
+              const rmObj = rooms.find(r => r.id === g.roomId);
+              toast(`⚠️ ຫ້ອງ ${rmObj?.number || g.roomId} ບໍ່ວ່າງໃນຊ່ວງວັນທີນີ້`, 'error');
+              return;
+            }
+          }
+        }
+
+        let primaryCreated = null;
+
+        if (isMulti) {
+          groupRooms.forEach((g, idx) => {
+            const rmObj = rooms.find(r => r.id === g.roomId) || activeRoom;
+            const rmPrice = Number(g.price || rmObj?.price || 0);
+            const rmTotal = rmPrice * nights;
+            const rmPaid = idx === 0 ? paidNow : 0;
+            const b = createBooking({
+              ...patch,
+              roomId: g.roomId,
+              checkIn: form.checkIn,
+              checkOut: form.checkOut,
+              nights,
+              roomPrice: rmPrice,
+              discount: 0,
+              totalAmount: rmTotal,
+              deposit: rmPaid,
+              remainingAmount: Math.max(0, rmTotal - rmPaid),
+              paymentMethod: accountingMethod,
+              bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
+              bookingChannel: 'walkin',
+              isDirectCheckIn: true,
+              status: 'checked_in',
+              groupId,
+              groupRooms,
+              groupTotalAmount: computedTotal,
+              groupPaidAmount: paidNow,
+              groupRemainingAmount: Math.max(0, computedTotal - paidNow),
+            });
+            if (idx === 0) primaryCreated = b;
+          });
+        } else {
+          primaryCreated = createBooking({
             ...patch,
-            roomId: g.roomId,
+            roomId: form.roomId,
             checkIn: form.checkIn,
             checkOut: form.checkOut,
             nights,
-            roomPrice: rmPrice,
+            roomPrice: activeRoom?.price || 0,
             discount: 0,
-            totalAmount: rmTotal,
-            deposit: rmPaid,
-            remainingAmount: Math.max(0, rmTotal - rmPaid),
+            totalAmount: computedTotal,
+            deposit: paidNow,
+            remainingAmount: Math.max(0, computedTotal - paidNow),
             paymentMethod: accountingMethod,
             bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
             bookingChannel: 'walkin',
             isDirectCheckIn: true,
             status: 'checked_in',
-            groupId,
-            groupRooms,
-            groupTotalAmount: computedTotal,
-            groupPaidAmount: paidNow,
-            groupRemainingAmount: Math.max(0, computedTotal - paidNow),
           });
-          if (idx === 0) primaryCreated = b;
+        }
+
+        toast(`✅ Check-in & ລົງທະບຽນຫ້ອງ ${roomNumbersDisplay} ສຳເລັດ!`, 'success');
+        if (onCompleted) {
+          onCompleted(primaryCreated);
+        } else {
+          setReceiptState({
+            booking: primaryCreated,
+            room: activeRoom,
+            type: 'checkin',
+            paidAmount: paidNow,
+            payMethod: accountingMethod,
+          });
+        }
+        return;
+      }
+
+      // Case 2: Existing booking waiting to Check-in (`booked`)
+      if (booking.status === 'booked' && mode === 'confirm') {
+        const accountingMethod = mapPayMethodForAccounting(form.regPayMethod);
+        const paidNow = Number(collectAmount || 0);
+        const groupSiblings = booking.groupId
+          ? bookings.filter(b => b.groupId === booking.groupId && b.status === 'booked')
+          : [booking];
+
+        groupSiblings.forEach((gb, idx) => {
+          const gbPaid = idx === 0 ? paidNow : 0;
+          checkIn(gb.id, { amount: gbPaid, method: accountingMethod }, {
+            ...patch,
+            ...(booking.groupId ? {
+              groupPaidAmount: depositPaid + paidNow,
+              groupRemainingAmount: Math.max(0, computedTotal - (depositPaid + paidNow)),
+            } : {}),
+          });
         });
-      } else {
-        primaryCreated = createBooking({
+
+        const nextBookingObj = {
+          ...booking,
           ...patch,
-          roomId: form.roomId,
-          checkIn: form.checkIn,
-          checkOut: form.checkOut,
-          nights,
-          roomPrice: activeRoom?.price || 0,
-          discount: 0,
-          totalAmount: computedTotal,
-          deposit: paidNow,
-          remainingAmount: Math.max(0, computedTotal - paidNow),
-          paymentMethod: accountingMethod,
-          bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
-          bookingChannel: 'walkin',
-          isDirectCheckIn: true,
           status: 'checked_in',
-        });
-      }
-
-      toast(`✅ Check-in & ລົງທະບຽນຫ້ອງ ${roomNumbersDisplay} ສຳເລັດ!`, 'success');
-      if (onCompleted) {
-        onCompleted(primaryCreated);
-      } else {
-        setReceiptState({
-          booking: primaryCreated,
-          room: activeRoom,
-          type: 'checkin',
-          paidAmount: paidNow,
-          payMethod: accountingMethod,
-        });
-      }
-      return;
-    }
-
-    // Case 2: Existing booking waiting to Check-in (`booked`)
-    if (booking.status === 'booked' && mode === 'confirm') {
-      const accountingMethod = mapPayMethodForAccounting(form.regPayMethod);
-      const paidNow = Number(collectAmount || 0);
-      const groupSiblings = booking.groupId
-        ? bookings.filter(b => b.groupId === booking.groupId && b.status === 'booked')
-        : [booking];
-
-      groupSiblings.forEach((gb, idx) => {
-        const gbPaid = idx === 0 ? paidNow : 0;
-        checkIn(gb.id, { amount: gbPaid, method: accountingMethod }, {
-          ...patch,
+          remainingPaid: paidNow,
+          remainingPaymentMethod: accountingMethod,
+          remainingAmount: Math.max(0, computedTotal - (depositPaid + paidNow)),
           ...(booking.groupId ? {
             groupPaidAmount: depositPaid + paidNow,
             groupRemainingAmount: Math.max(0, computedTotal - (depositPaid + paidNow)),
           } : {}),
-        });
-      });
-
-      const nextBookingObj = {
-        ...booking,
-        ...patch,
-        status: 'checked_in',
-        remainingPaid: paidNow,
-        remainingPaymentMethod: accountingMethod,
-        remainingAmount: Math.max(0, computedTotal - (depositPaid + paidNow)),
-        ...(booking.groupId ? {
-          groupPaidAmount: depositPaid + paidNow,
-          groupRemainingAmount: Math.max(0, computedTotal - (depositPaid + paidNow)),
-        } : {}),
-      };
-      toast(`✅ Check-in & ບັນທຶກໃບລົງທະບຽນຫ້ອງ ${roomNumbersDisplay} ສຳເລັດ!`, 'success');
-      if (onCompleted) {
-        onCompleted(nextBookingObj);
-      } else {
-        setReceiptState({
-          booking: nextBookingObj,
-          room: activeRoom,
-          type: 'checkin',
-          paidAmount: depositPaid + paidNow,
-          payMethod: accountingMethod,
-        });
+        };
+        toast(`✅ Check-in & ບັນທຶກໃບລົງທະບຽນຫ້ອງ ${roomNumbersDisplay} ສຳເລັດ!`, 'success');
+        if (onCompleted) {
+          onCompleted(nextBookingObj);
+        } else {
+          setReceiptState({
+            booking: nextBookingObj,
+            room: activeRoom,
+            type: 'checkin',
+            paidAmount: depositPaid + paidNow,
+            payMethod: accountingMethod,
+          });
+        }
+        return;
       }
-      return;
-    }
 
-    // Case 3: Update registration details & signature (already checked_in or saving draft on booked)
-    const groupSiblings = booking.groupId
-      ? bookings.filter(b => b.groupId === booking.groupId)
-      : [booking];
-    groupSiblings.forEach(gb => updateBooking(gb.id, patch));
-    toast(
-      form.signatureDataUrl
-        ? `✅ ບັນທຶກໃບລົງທະບຽນ & ລາຍເຊັນສຳເລັດ! (${booking.id})`
-        : `💾 ບັນທຶກຂໍ້ມູນໃບລົງທະບຽນສຳເລັດ! (${booking.id})`,
-      'success'
-    );
-    if (onCompleted) {
-      onCompleted({ ...booking, ...patch });
-    } else {
-      onClose();
+      // Case 3: Update registration details & signature (already checked_in or saving draft on booked)
+      const groupSiblings = booking.groupId
+        ? bookings.filter(b => b.groupId === booking.groupId)
+        : [booking];
+      groupSiblings.forEach(gb => updateBooking(gb.id, patch));
+      toast(
+        form.signatureDataUrl
+          ? `✅ ບັນທຶກໃບລົງທະບຽນ & ລາຍເຊັນສຳເລັດ! (${booking.id})`
+          : `💾 ບັນທຶກຂໍ້ມູນໃບລົງທະບຽນສຳເລັດ! (${booking.id})`,
+        'success'
+      );
+      if (onCompleted) {
+        onCompleted({ ...booking, ...patch });
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      toast(`⚠️ ບໍ່ສາມາດບັນທຶກໄດ້: ${err.message}`, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1492,29 +1514,32 @@ ${form.signatureDataUrl ? '✍️ ລາຍເຊັນ: ເຊັນຢືນ�
               {booking?.status === 'booked' ? (
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   className="btn btn-success btn-lg"
-                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem' }}
+                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem', opacity: isSubmitting ? 0.7 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
                   onClick={() => handleSaveOrCheckIn('draft')}
                 >
-                  💾 ບັນທຶກໃບຈອງ & ລາຍເຊັນ
+                  {isSubmitting ? '⏳ ກຳລັງບັນທຶກ...' : '💾 ບັນທຶກໃບຈອງ & ລາຍເຊັນ'}
                 </button>
               ) : isWalkInNew ? (
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   className="btn btn-success btn-lg"
-                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem' }}
+                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem', opacity: isSubmitting ? 0.7 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
                   onClick={() => handleSaveOrCheckIn('confirm')}
                 >
-                  ✅ ຢືນຢັນ Check-in & ບັນທຶກ
+                  {isSubmitting ? '⏳ ກຳລັງບັນທຶກ...' : '✅ ຢືນຢັນ Check-in & ບັນທຶກ'}
                 </button>
               ) : (
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   className="btn btn-success btn-lg"
-                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem' }}
+                  style={{ fontWeight: 800, padding: '12px 24px', fontSize: '1rem', opacity: isSubmitting ? 0.7 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
                   onClick={() => handleSaveOrCheckIn('update')}
                 >
-                  💾 ບັນທຶກໃບລົງທະບຽນ & ລາຍເຊັນ
+                  {isSubmitting ? '⏳ ກຳລັງບັນທຶກ...' : '💾 ບັນທຶກໃບລົງທະບຽນ & ລາຍເຊັນ'}
                 </button>
               )}
             </>

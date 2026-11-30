@@ -8,6 +8,11 @@ import {
 import PrintReceipt from './PrintReceipt';
 import CheckInRegistrationModal from './CheckInRegistrationModal';
 import GuestSelfEntryModal from './GuestSelfEntryModal';
+import {
+  saveFormDraft,
+  loadFormDraft,
+  clearFormDraft,
+} from '../utils/bookingProtection';
 
 export default function BookingForm({
   preselectedRoom,
@@ -73,9 +78,31 @@ export default function BookingForm({
     return [];
   });
   const [errors, setErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState(null);
   const [showRegForm, setShowRegForm] = useState(false);
   const receiptBodyRef = useRef(null);
+
+  // 🛡️ Draft auto-save (ກັນຂໍ້ມູນເສຍຂະນະປ້ອນ)
+  useEffect(() => {
+    if (isEditing || completedReceipt) return;
+    if (form.guestName || form.guestPhone || form.notes) {
+      saveFormDraft('booking_form', form);
+    }
+  }, [form, isEditing, completedReceipt]);
+
+  // 🛡️ Beforeunload warning (ກັນປິດໜ້າຈໍ ຫຼື reload ໂດຍບໍ່ໄດ້ຕັ້ງໃຈ)
+  useEffect(() => {
+    if (isEditing || completedReceipt) return;
+    const handleBeforeUnload = (e) => {
+      if (form.guestName || form.guestPhone) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [form.guestName, form.guestPhone, isEditing, completedReceipt]);
 
   useEffect(() => {
     if (completedReceipt && receiptBodyRef.current) {
@@ -163,14 +190,19 @@ export default function BookingForm({
     }
 
     if (form.roomId && form.checkIn && form.checkOut && form.checkIn < form.checkOut) {
-      const isAvail = isRoomAvailableForDates(
-        form.roomId,
-        form.checkIn,
-        form.checkOut,
-        bookingToEdit?.id || null
-      );
-      if (!isAvail) {
-        e.roomId = `⚠️ ຫ້ອງ ${selectedRoom?.number} ບໍ່ວ່າງໃນຊ່ວງວັນທີ ${form.checkIn} ຫາ ${form.checkOut} (ມີການຈອງແລ້ວ)`;
+      // 🛡️ ກວດສອບທຸກໆຫ້ອງທີ່ເລືອກ (ກັນຈອງຊ້ອນ ແລະ ຂໍ້ມູນເດັ້ງເຂົ້າເອງ 100%)
+      const roomsToCheck = allSelectedRooms.length > 0 ? allSelectedRooms : (selectedRoom ? [selectedRoom] : []);
+      for (const rm of roomsToCheck) {
+        const isAvail = isRoomAvailableForDates(
+          rm.id,
+          form.checkIn,
+          form.checkOut,
+          bookingToEdit?.id || null
+        );
+        if (!isAvail) {
+          e.roomId = `⚠️ ຫ້ອງ ${rm.number} ບໍ່ວ່າງໃນຊ່ວງວັນທີ ${form.checkIn} ຫາ ${form.checkOut} (ມີການຈອງແລ້ວ)`;
+          break;
+        }
       }
     }
 
@@ -180,105 +212,114 @@ export default function BookingForm({
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     const errs = validate();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       return;
     }
 
-    const finalDeposit = isDirectCheckIn ? totalAmount : Number(form.deposit || 0);
+    setIsSubmitting(true);
+    try {
+      const finalDeposit = isDirectCheckIn ? totalAmount : Number(form.deposit || 0);
 
-    if (isEditing) {
-      updateBooking(bookingToEdit.id, {
-        ...form,
-        nights,
-        roomPrice: selectedRoom?.price || 0,
-        totalAmount,
-        deposit: finalDeposit,
-        remainingAmount: isDirectCheckIn ? 0 : Math.max(0, totalAmount - finalDeposit),
-        guestCount: Number(form.guestCount),
-        discount: Number(form.discount || 0),
-        isDirectCheckIn,
-        status: isDirectCheckIn ? 'checked_in' : (bookingToEdit.status === 'checked_in' ? 'checked_in' : 'booked'),
+      if (isEditing) {
+        updateBooking(bookingToEdit.id, {
+          ...form,
+          nights,
+          roomPrice: selectedRoom?.price || 0,
+          totalAmount,
+          deposit: finalDeposit,
+          remainingAmount: isDirectCheckIn ? 0 : Math.max(0, totalAmount - finalDeposit),
+          guestCount: Number(form.guestCount),
+          discount: Number(form.discount || 0),
+          isDirectCheckIn,
+          status: isDirectCheckIn ? 'checked_in' : (bookingToEdit.status === 'checked_in' ? 'checked_in' : 'booked'),
+        });
+        clearFormDraft('booking_form');
+        toast(`✅ ອັບເດດການຈອງ ${bookingToEdit.id} ສຳເລັດ!`, 'success');
+        onClose();
+        return;
+      }
+
+      const isMulti = allSelectedRooms.length > 1;
+      const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
+      const groupRoomsMeta = isMulti
+        ? allSelectedRooms.map(r => {
+            const q = quoteStay ? quoteStay(r, form.checkIn, form.checkOut) : { total: r.price * nights };
+            return {
+              roomId: r.id,
+              number: r.number,
+              type: r.type,
+              price: r.price,
+              nights,
+              subtotal: q.total || r.price * nights,
+            };
+          })
+        : null;
+
+      let primaryCreated = null;
+      allSelectedRooms.forEach((rm, idx) => {
+        const q = quoteStay ? quoteStay(rm, form.checkIn, form.checkOut) : { total: rm.price * nights };
+        const rmSubtotal = q.total || rm.price * nights;
+        const rmDiscount = idx === 0 ? Number(form.discount || 0) : 0;
+        const rmNet = Math.max(0, rmSubtotal - rmDiscount);
+        const rmDeposit = isDirectCheckIn
+          ? rmNet
+          : (idx === 0 ? Math.min(rmNet, finalDeposit) : 0);
+
+        const b = createBooking({
+          ...form,
+          roomId: rm.id,
+          nights,
+          roomPrice: rm.price,
+          nightlyRates: q?.hasAdjustment ? q.nightly?.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null })) : undefined,
+          discount: rmDiscount,
+          totalAmount: rmNet,
+          deposit: rmDeposit,
+          remainingAmount: isDirectCheckIn ? 0 : Math.max(0, rmNet - rmDeposit),
+          guestCount: Number(form.guestCount) || 1,
+          isDirectCheckIn,
+          status: isDirectCheckIn
+            ? 'checked_in'
+            : (bookingMode === 'pending' ? 'pending' : 'booked'),
+          ...(isMulti ? {
+            groupId,
+            groupRooms: groupRoomsMeta,
+            groupTotalAmount: totalAmount,
+            groupDiscount: Number(form.discount || 0),
+            groupPaidAmount: finalDeposit,
+            groupRemainingAmount: isDirectCheckIn ? 0 : remainingAmount,
+          } : {}),
+        });
+        if (idx === 0) primaryCreated = b;
       });
-      toast(`✅ ອັບເດດການຈອງ ${bookingToEdit.id} ສຳເລັດ!`, 'success');
-      onClose();
-      return;
+
+      clearFormDraft('booking_form');
+
+      const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
+      const actionText = isDirectCheckIn
+        ? 'ຄິດເງິນ & ເຂົ້າພັກ'
+        : (bookingMode === 'pending' ? 'ບັນທຶກລໍຖ້າລູກຄ້າໂອນເງິນ' : 'ຈອງຫ້ອງ');
+      toast(
+        isMulti
+          ? `✅ ${actionText} ${allSelectedRooms.length} ຫ້ອງ (${roomNumsStr}) ສຳເລັດ!`
+          : `✅ ${actionText} ຫ້ອງ ${selectedRoom?.number} ສຳເລັດ! (${primaryCreated.id})`,
+        'success'
+      );
+      setCompletedReceipt({
+        booking: primaryCreated,
+        room: selectedRoom,
+        type: isDirectCheckIn ? 'sale' : (bookingMode === 'pending' ? 'pending' : 'booking'),
+        paidAmount: finalDeposit,
+        payMethod: form.paymentMethod,
+      });
+    } catch (err) {
+      toast(`⚠️ ບໍ່ສາມາດບັນທຶກການຈອງໄດ້: ${err.message}`, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    const isMulti = allSelectedRooms.length > 1;
-    const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
-    const groupRoomsMeta = isMulti
-      ? allSelectedRooms.map(r => {
-          const q = quoteStay ? quoteStay(r, form.checkIn, form.checkOut) : { total: r.price * nights };
-          return {
-            roomId: r.id,
-            number: r.number,
-            type: r.type,
-            price: r.price,
-            nights,
-            subtotal: q.total || r.price * nights,
-          };
-        })
-      : null;
-
-    let primaryCreated = null;
-    allSelectedRooms.forEach((rm, idx) => {
-      const q = quoteStay ? quoteStay(rm, form.checkIn, form.checkOut) : { total: rm.price * nights };
-      const rmSubtotal = q.total || rm.price * nights;
-      const rmDiscount = idx === 0 ? Number(form.discount || 0) : 0;
-      const rmNet = Math.max(0, rmSubtotal - rmDiscount);
-      const rmDeposit = isDirectCheckIn
-        ? rmNet
-        : (idx === 0 ? Math.min(rmNet, finalDeposit) : 0);
-
-      const b = createBooking({
-        ...form,
-        roomId: rm.id,
-        nights,
-        roomPrice: rm.price,
-        nightlyRates: q?.hasAdjustment ? q.nightly?.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null })) : undefined,
-        discount: rmDiscount,
-        totalAmount: rmNet,
-        deposit: rmDeposit,
-        remainingAmount: isDirectCheckIn ? 0 : Math.max(0, rmNet - rmDeposit),
-        guestCount: Number(form.guestCount) || 1,
-        isDirectCheckIn,
-        status: isDirectCheckIn
-          ? 'checked_in'
-          : (bookingMode === 'pending' ? 'pending' : 'booked'),
-        ...(isMulti ? {
-          groupId,
-          groupRooms: groupRoomsMeta,
-          groupTotalAmount: totalAmount,
-          groupDiscount: Number(form.discount || 0),
-          groupPaidAmount: finalDeposit,
-          groupRemainingAmount: isDirectCheckIn ? 0 : remainingAmount,
-        } : {}),
-      });
-      if (idx === 0) primaryCreated = b;
-    });
-
-    const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
-    const actionText = isDirectCheckIn
-      ? 'ຄິດເງິນ & ເຂົ້າພັກ'
-      : (bookingMode === 'pending' ? 'ບັນທຶກລໍຖ້າລູກຄ້າໂອນເງິນ' : 'ຈອງຫ້ອງ');
-    toast(
-      isMulti
-        ? `✅ ${actionText} ${allSelectedRooms.length} ຫ້ອງ (${roomNumsStr}) ສຳເລັດ!`
-        : `✅ ${actionText} ຫ້ອງ ${selectedRoom?.number} ສຳເລັດ! (${primaryCreated.id})`,
-      'success'
-    );
-    setCompletedReceipt({
-      booking: primaryCreated,
-      room: selectedRoom,
-      type: isDirectCheckIn ? 'sale' : (bookingMode === 'pending' ? 'pending' : 'booking'),
-      paidAmount: finalDeposit,
-      payMethod: form.paymentMethod,
-    });
-    return;
-
-    onClose();
   };
 
   if (completedReceipt) {
@@ -886,19 +927,22 @@ export default function BookingForm({
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>ຍົກເລີກ</button>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={isSubmitting}>ຍົກເລີກ</button>
           <button
             type="submit"
+            disabled={isSubmitting}
             className={`btn ${isDirectCheckIn ? 'btn-success' : (bookingMode === 'pending' ? 'btn-warning' : 'btn-primary')} btn-lg`}
-            style={{ fontWeight: 800 }}
+            style={{ fontWeight: 800, opacity: isSubmitting ? 0.7 : 1, cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
           >
-            {isEditing
-              ? '💾 ບັນທຶກການແກ້ໄຂ'
-              : (isDirectCheckIn
-                  ? '💵 ຄິດເງິນ & ຢືນຢັນເຂົ້າພັກ'
-                  : (bookingMode === 'pending'
-                      ? '🟡 ບັນທຶກການຈອງ (ລໍຖ້າລູກຄ້າໂອນເງິນ)'
-                      : '✅ ຢືນຢັນການຈອງ (ຮັບເງິນແລ້ວ)'))}
+            {isSubmitting
+              ? '⏳ ກຳລັງບັນທຶກ...'
+              : (isEditing
+                  ? '💾 ບັນທຶກການແກ້ໄຂ'
+                  : (isDirectCheckIn
+                      ? '💵 ຄິດເງິນ & ຢືນຢັນເຂົ້າພັກ'
+                      : (bookingMode === 'pending'
+                          ? '🟡 ບັນທຶກການຈອງ (ລໍຖ້າລູກຄ້າໂອນເງິນ)'
+                          : '✅ ຢືນຢັນການຈອງ (ຮັບເງິນແລ້ວ)')))}
           </button>
         </div>
       </form>

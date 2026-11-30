@@ -201,6 +201,8 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+
     const errs = {};
     if (!form.guestName.trim()) errs.guestName = 'ກະລຸນາໃສ່ຊື່ ແລະ ນາມສະກຸນ';
     if (!form.guestPhone.trim()) errs.guestPhone = 'ກະລຸນາໃສ່ເບີໂທລະສັບຕິດຕໍ່';
@@ -217,10 +219,21 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
       return;
     }
 
+    const isMulti = selectedRooms.length > 1 && !overrideRoom;
+    const roomsToBook = isMulti ? selectedRooms : [targetRoom];
+
+    // 🛡️ ກວດສອບຄວາມວ່າງຂອງທຸກໆຫ້ອງ (ກັນຈອງຊ້ອນ ແລະ ເດັ້ງເຂົ້າເອງ 100%)
+    if (isMulti && isRoomAvailableForDates) {
+      for (const rm of roomsToBook) {
+        if (!isRoomAvailableForDates(rm.id, initialCheckIn, initialCheckOut)) {
+          alert(`ຂໍອະໄພ ຫ້ອງ ${rm.number || rm.id} ມີການຈອງແລ້ວໃນຊ່ວງວັນທີທີ່ທ່ານເລືອກ`);
+          return;
+        }
+      }
+    }
+
     setSubmitting(true);
     try {
-      const isMulti = selectedRooms.length > 1 && !overrideRoom;
-      const roomsToBook = isMulti ? selectedRooms : [targetRoom];
       const groupId = isMulti ? `GRP-${Date.now().toString(36).toUpperCase()}` : null;
       const groupRoomsMeta = isMulti ? roomsToBook.map(r => ({
         roomId: r.id,

@@ -131,6 +131,7 @@ export default function CashierPage({ navigate }) {
   const [extras, setExtras] = useState([]);
   const [notes, setNotes] = useState('');
   const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Modals
   const [receiptModal, setReceiptModal] = useState(null);
@@ -294,6 +295,8 @@ export default function CashierPage({ navigate }) {
 
   const handleCompleteSale = (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     if (!isToday) {
       toast(L('ບໍ່ສາມາດອອກບິນໃນວັນທີອື່ນໄດ້ — ແຄັດເຊຍອອກບິນໄດ້ສະເພາະມື້ນີ້ເທົ່ານັ້ນ', 'Cannot issue bill for other dates — Cashier checkout is for today only'), 'warning');
       return;
@@ -306,97 +309,107 @@ export default function CashierPage({ navigate }) {
       toast(L('ວັນອອກຕ້ອງຫຼັງວັນເຂົ້າພັກ', 'Check-out must be after Check-in'), 'warning');
       return;
     }
-    if (!isSelectedRoomAvailable) {
-      toast(L(`ຫ້ອງ ${selectedRoom.number} ບໍ່ວ່າງໃນວັນທີນີ້`, `Room ${selectedRoom.number} unavailable for these dates`), 'error');
-      return;
+    // 🛡️ ກວດສອບຄວາມວ່າງຂອງທຸກຫ້ອງທີ່ເລືອກ (ກັນຈອງຊ້ອນ ແລະ ຂໍ້ມູນເດັ້ງເຂົ້າເອງ 100%)
+    for (const rm of allSelectedRooms) {
+      if (!isRoomAvailableForDates(rm.id, checkInDate, checkOutDate)) {
+        toast(L(`ຫ້ອງ ${rm.number} ບໍ່ວ່າງໃນວັນທີນີ້`, `Room ${rm.number} unavailable for these dates`), 'error');
+        return;
+      }
     }
     if (payMethod === 'cash' && cashReceived !== '' && cashReceivedNum < dueNow) {
       toast(L('ເງິນສົດທີ່ຮັບມາຍັງບໍ່ພໍ', 'Cash received is less than total due'), 'warning');
       return;
     }
 
-    const isDirectCheckIn = true;
-    const isMulti = allSelectedRooms.length > 1;
-    const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
-    const groupRoomsMeta = isMulti
-      ? allSelectedRooms.map(r => ({
-        roomId: r.id,
-        number: r.number,
-        type: r.type,
-        price: r.price,
-        nights,
-        subtotal: r.price * nights,
-      }))
-      : null;
+    setIsSubmitting(true);
+    try {
+      const isDirectCheckIn = true;
+      const isMulti = allSelectedRooms.length > 1;
+      const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
+      const groupRoomsMeta = isMulti
+        ? allSelectedRooms.map(r => ({
+          roomId: r.id,
+          number: r.number,
+          type: r.type,
+          price: r.price,
+          nights,
+          subtotal: r.price * nights,
+        }))
+        : null;
 
-    let primaryCreated = null;
-    allSelectedRooms.forEach((rm, idx) => {
-      const rmQuote = quoteStay ? quoteStay(rm, checkInDate, checkOutDate) : { nights, total: rm.price * nights, hasAdjustment: false, nightly: [] };
-      const rmSubtotal = rmQuote.total;
-      const rmDiscount = idx === 0 ? discountNum : 0;
-      const rmNet = Math.max(0, rmSubtotal - rmDiscount);
-      const rmExtras = idx === 0 ? validExtras.map(ex => ({ desc: ex.desc.trim(), amount: Number(ex.amount) })) : [];
-      const rmExtrasSum = rmExtras.reduce((s, x) => s + Number(x.amount || 0), 0);
-      const rmTotalWithExtras = rmNet + rmExtrasSum;
-      const rmDeposit = rmTotalWithExtras;
+      let primaryCreated = null;
+      allSelectedRooms.forEach((rm, idx) => {
+        const rmQuote = quoteStay ? quoteStay(rm, checkInDate, checkOutDate) : { nights, total: rm.price * nights, hasAdjustment: false, nightly: [] };
+        const rmSubtotal = rmQuote.total;
+        const rmDiscount = idx === 0 ? discountNum : 0;
+        const rmNet = Math.max(0, rmSubtotal - rmDiscount);
+        const rmExtras = idx === 0 ? validExtras.map(ex => ({ desc: ex.desc.trim(), amount: Number(ex.amount) })) : [];
+        const rmExtrasSum = rmExtras.reduce((s, x) => s + Number(x.amount || 0), 0);
+        const rmTotalWithExtras = rmNet + rmExtrasSum;
+        const rmDeposit = rmTotalWithExtras;
 
-      const b = createBooking({
-        guestName: guestName.trim() || (isEn ? 'Walk-in Guest' : 'ແຂກ Walk-in'),
-        guestPhone: guestPhone.trim() || '-',
-        passportNo: passportNo.trim().toUpperCase(),
-        dob,
-        email: email.trim(),
-        address: address.trim(),
-        guestNationality: guestNationality || 'ລາວ',
-        guestCount: Number(guestCount) || 1,
-        roomId: rm.id,
-        checkIn: checkInDate,
-        checkOut: checkOutDate,
-        nights,
-        roomPrice: rm.price,
-        nightlyRates: rmQuote?.hasAdjustment ? rmQuote.nightly.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null })) : undefined,
-        discount: rmDiscount,
-        totalAmount: rmNet,
-        deposit: rmDeposit,
-        remainingAmount: 0,
-        paymentMethod: payMethod,
-        bookedByStaff: currentUser?.name || (isEn ? 'Cashier' : 'ແຄັດເຊຍ'),
-        bookingChannel: channel,
-        notes: notes.trim(),
-        isDirectCheckIn: true,
-        status: 'checked_in',
-        extraCharges: rmExtras,
-        ...(isMulti ? {
-          groupId,
-          groupRooms: groupRoomsMeta,
-          groupTotalAmount: grandTotal,
-          groupDiscount: discountNum,
-          groupPaidAmount: dueNow,
-          groupRemainingAmount: 0,
-        } : {}),
+        const b = createBooking({
+          guestName: guestName.trim() || (isEn ? 'Walk-in Guest' : 'ແຂກ Walk-in'),
+          guestPhone: guestPhone.trim() || '-',
+          passportNo: passportNo.trim().toUpperCase(),
+          dob,
+          email: email.trim(),
+          address: address.trim(),
+          guestNationality: guestNationality || 'ລາວ',
+          guestCount: Number(guestCount) || 1,
+          roomId: rm.id,
+          checkIn: checkInDate,
+          checkOut: checkOutDate,
+          nights,
+          roomPrice: rm.price,
+          nightlyRates: rmQuote?.hasAdjustment ? rmQuote.nightly.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null })) : undefined,
+          discount: rmDiscount,
+          totalAmount: rmNet,
+          deposit: rmDeposit,
+          remainingAmount: 0,
+          paymentMethod: payMethod,
+          bookedByStaff: currentUser?.name || (isEn ? 'Cashier' : 'ແຄັດເຊຍ'),
+          bookingChannel: channel,
+          notes: notes.trim(),
+          isDirectCheckIn: true,
+          status: 'checked_in',
+          extraCharges: rmExtras,
+          ...(isMulti ? {
+            groupId,
+            groupRooms: groupRoomsMeta,
+            groupTotalAmount: grandTotal,
+            groupDiscount: discountNum,
+            groupPaidAmount: dueNow,
+            groupRemainingAmount: 0,
+          } : {}),
+        });
+        if (idx === 0) primaryCreated = b;
       });
-      if (idx === 0) primaryCreated = b;
-    });
 
-    const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
-    toast(
-      isEn
-        ? `✅ Sold Room ${roomNumsStr} (${primaryCreated.id})`
-        : `✅ ຂາຍຫ້ອງ ${roomNumsStr} ສຳເລັດ!`,
-      'success'
-    );
+      const roomNumsStr = allSelectedRooms.map(r => r.number).join(', ');
+      toast(
+        isEn
+          ? `✅ Sold Room ${roomNumsStr} (${primaryCreated.id})`
+          : `✅ ຂາຍຫ້ອງ ${roomNumsStr} ສຳເລັດ!`,
+        'success'
+      );
 
-    setReceiptModal({
-      booking: primaryCreated,
-      room: selectedRoom,
-      type: 'sale',
-      paidAmount: dueNow,
-      payMethod,
-      cashReceived: payMethod === 'cash' && cashReceivedNum > 0 ? cashReceivedNum : 0,
-      changeAmount: payMethod === 'cash' && cashReceivedNum > 0 ? Math.max(0, cashReceivedNum - dueNow) : 0,
-    });
+      setReceiptModal({
+        booking: primaryCreated,
+        room: selectedRoom,
+        type: 'sale',
+        paidAmount: dueNow,
+        payMethod,
+        cashReceived: payMethod === 'cash' && cashReceivedNum > 0 ? cashReceivedNum : 0,
+        changeAmount: payMethod === 'cash' && cashReceivedNum > 0 ? Math.max(0, cashReceivedNum - dueNow) : 0,
+      });
 
-    resetPosForm(allSelectedRooms.map(r => r.id));
+      resetPosForm(allSelectedRooms.map(r => r.id));
+    } catch (err) {
+      toast(`⚠️ ບໍ່ສາມາດບັນທຶກໄດ້: ${err.message}`, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const openExistingReceipt = (booking, roomObj = null) => {
@@ -1643,7 +1656,7 @@ export default function CashierPage({ navigate }) {
 
                 <button
                   type="submit"
-                  disabled={!selectedRoom || !isSelectedRoomAvailable}
+                  disabled={!selectedRoom || !isSelectedRoomAvailable || isSubmitting}
                   className="btn btn-lg btn-success"
                   style={{
                     width: '100%',
@@ -1657,10 +1670,14 @@ export default function CashierPage({ navigate }) {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: '2px',
+                    opacity: isSubmitting ? 0.7 : 1,
+                    cursor: isSubmitting ? 'not-allowed' : 'pointer',
                   }}
                 >
                   <span>
-                    🟢 {L('ຂາຍຫ້ອງເຂົ້າພັກເລີຍ & ປິ່ນໃບບິນ', 'Check-in Now & Print Bill')}
+                    {isSubmitting
+                      ? '⏳ ກຳລັງອອກບິນ...'
+                      : `🟢 ${L('ຂາຍຫ້ອງເຂົ້າພັກເລີຍ & ປິ່ນໃບບິນ', 'Check-in Now & Print Bill')}`}
                   </span>
                   <span style={{ fontSize: '0.72rem', fontWeight: 500, opacity: 0.9 }}>
                     {L(`(ຮັບເງິນ ${formatCurrency(dueNow)} + ອອກໃບບິນຮັບເງິນທັນທີ)`, `(Collect ${formatCurrency(dueNow)} + Print Receipt)`)}

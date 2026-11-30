@@ -11,6 +11,12 @@ import * as engine from '../utils/syncEngine';
 import * as cloud from '../services/cloud';
 import { useAuth } from './AuthContext';
 import { useToast } from '../components/ToastProvider';
+import {
+  checkDuplicateBooking,
+  recordSubmission,
+  saveEmergencyBooking,
+  getRecoverableBookings,
+} from '../utils/bookingProtection';
 
 const HotelContext = createContext(null);
 
@@ -193,6 +199,26 @@ export function HotelProvider({ children }) {
     }
   }, [isStaff, currentUser?.role]);
 
+  // 🛡️ ລະບົບກວດສອບ & ກູ້ຄືນຂໍ້ມູນການຈອງສຸກເສີນ (Auto-Recovery from Emergency Ledger)
+  // ຖ້າມີການຈອງທີ່ບັນທຶກໃນເຄື່ອງແລ້ວເນັດຫຼຸດ/ເຄື່ອງດັບ ລະບົບຈະກູ້ຄືນໃຫ້ອັດຕະໂນມັດ 100%
+  useEffect(() => {
+    if (!dataReady || !isStaff) return;
+    try {
+      const recoverable = getRecoverableBookings(syncedBookings);
+      if (recoverable && recoverable.length > 0) {
+        const prevIds = new Set(syncedBookings.map(x => x.id));
+        const toAdd = recoverable.filter(x => !prevIds.has(x.id));
+        if (toAdd.length > 0) {
+          console.info(`🛡️ Auto-recovering ${toAdd.length} bookings from emergency ledger`);
+          setBookings(prev => [...toAdd, ...prev]);
+          toast(`🛡️ ລະບົບປ້ອງກັນຂໍ້ມູນ: ໄດ້ກູ້ຄືນການຈອງທີ່ຄ້າງໄວ້ ${toAdd.length} ລາຍການໃຫ້ຮຽບຮ້ອຍແລ້ວ!`, 'info', 6000);
+        }
+      }
+    } catch (err) {
+      console.warn('Auto recovery check failed:', err);
+    }
+  }, [dataReady, isStaff, syncedBookings, setBookings, toast]);
+
   // ================== VIEW VALUES ==================
   const rooms = useMemo(() => {
     const raw = isStaff ? syncedRooms : (catalog?.rooms || []);
@@ -311,6 +337,27 @@ export function HotelProvider({ children }) {
 
   // ================== BOOKING ACTIONS ==================
   const createBooking = (bookingData) => {
+    // 🛡️ 1. ກວດສອບການກົດຊ້ຳ / ສົ່ງຊ້ຳ (Double-click / Duplicate Guard)
+    const dup = checkDuplicateBooking(bookingData, syncedBookings);
+    if (dup.isDuplicate) {
+      console.warn('Blocked duplicate booking submission:', dup.reason);
+      toast(dup.reason || '⚠️ ການຈອງນີ້ມີຢູ່ແລ້ວໃນລະບົບ', 'warning');
+      if (dup.existingBooking) return dup.existingBooking;
+      const existing = syncedBookings.find(b => b.id === dup.existingId);
+      if (existing) return existing;
+    }
+
+    // 🛡️ 2. ກວດສອບຄວາມວ່າງຂອງຫ້ອງ (Overbooking Guard)
+    if (bookingData.roomId && bookingData.checkIn && bookingData.checkOut) {
+      const isAvail = isRoomAvailableForDates(bookingData.roomId, bookingData.checkIn, bookingData.checkOut);
+      if (!isAvail) {
+        const rm = rooms.find(r => r.id === bookingData.roomId);
+        const msg = `⚠️ ຫ້ອງ ${rm?.number || bookingData.roomId} ບໍ່ວ່າງໃນຊ່ວງວັນທີ ${bookingData.checkIn} ຫາ ${bookingData.checkOut} (ລະບົບປ້ອງກັນການຈອງຊ້ອນ)`;
+        toast(msg, 'error');
+        throw new Error(msg);
+      }
+    }
+
     let id = generateBookingId();
     while (syncedBookings.some(b => b.id === id)) id = generateBookingId();
     const isDirectCheckIn = bookingData.isDirectCheckIn || bookingData.status === 'checked_in';
@@ -331,6 +378,10 @@ export function HotelProvider({ children }) {
       extraCharges: bookingData.extraCharges || [],
       payments: deposit > 0 ? [makePayment(deposit, bookingData.paymentMethod, isDirectCheckIn ? 'checkin' : 'deposit')] : [],
     };
+
+    // 🛡️ 3. ບັນທຶກລົງ memory cache ແລະ Emergency Ledger ທັນທີ (ກັນຂໍ້ມູນເສຍ)
+    recordSubmission(bookingData, id);
+    saveEmergencyBooking(booking);
 
     setBookings(prev => [booking, ...prev]);
     if (isDirectCheckIn) {
@@ -355,9 +406,15 @@ export function HotelProvider({ children }) {
       updatedAt: nowIso,
       ...(adjust ? { payments: [...(b.payments || []), adjust] } : {}),
     });
+
+    const updated = current ? apply(current) : null;
+    if (updated) {
+      saveEmergencyBooking(updated);
+    }
+
     setBookings(prev => prev.map(b => b.id === bookingId ? apply(b) : b));
     logAudit(null, 'booking.update', `ແກ້ໄຂການຈອງ ${bookingId}: ${patchData.roomId ? 'ປ່ຽນຫ້ອງ/ວັນທີ' : 'ແກ້ໄຂຂໍ້ມູນ'}`);
-    return current ? apply(current) : null;
+    return updated;
   };
 
   const checkIn = (bookingId, paymentData, registrationData = null) => {

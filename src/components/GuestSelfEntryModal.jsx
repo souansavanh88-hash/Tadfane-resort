@@ -15,7 +15,7 @@ export default function GuestSelfEntryModal({
   onClose,
   onBookingCreated,
 }) {
-  const { rooms = [], createBooking, hotelInfo, submitOnlineBooking } = useHotel();
+  const { rooms = [], createBooking, hotelInfo, submitOnlineBooking, isRoomAvailableForDates } = useHotel();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState('qr'); // 'qr' (default for customer scan) | 'tablet'
@@ -113,15 +113,28 @@ export default function GuestSelfEntryModal({
 
   const handleCustomerSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+
     const errs = {};
     if (!form.guestName.trim()) errs.guestName = 'ກະລຸນາໃສ່ຊື່ລູກຄ້າ';
     if (!form.guestPhone.trim()) errs.guestPhone = 'ກະລຸນາໃສ່ເບີໂທຕິດຕໍ່';
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
+    const roomList = allRooms.length > 1 ? allRooms : (room ? [room] : []);
+
+    // 🛡️ ກວດສອບຄວາມວ່າງຂອງທຸກໆຫ້ອງ (ກັນຈອງຊ້ອນ ແລະ ເດັ້ງເຂົ້າເອງ 100%)
+    if (isRoomAvailableForDates) {
+      for (const rm of roomList) {
+        if (!isRoomAvailableForDates(rm.id, checkIn, checkOut)) {
+          toast(`⚠️ ຫ້ອງ ${rm.number || rm.id} ບໍ່ວ່າງໃນຊ່ວງວັນທີນີ້`, 'error');
+          return;
+        }
+      }
+    }
+
     setSubmitting(true);
     try {
-      const roomList = allRooms.length > 1 ? allRooms : (room ? [room] : []);
       const isMulti = roomList.length > 1;
       const groupId = isMulti ? `GRP-${Date.now().toString(36).toUpperCase()}` : null;
       const groupRoomsMeta = isMulti ? roomList.map(r => ({
