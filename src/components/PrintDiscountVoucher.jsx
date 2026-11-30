@@ -169,16 +169,20 @@ export default function PrintDiscountVoucher({ voucher, hotelInfo, onClose }) {
 
       {/* Guest & Room Details */}
       <div style={{ fontSize: '0.82rem', marginBottom: '14px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
-          <span style={{ color: '#64748b' }}>{txt('ຫ້ອງພັກ', 'Room')}:</span>
-          <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#1e3a8a' }}>
-            {voucher.roomNumber ? `ຫ້ອງ ${voucher.roomNumber}` : '—'}
-          </span>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
-          <span style={{ color: '#64748b' }}>{txt('ຊື່ແຂກພັກ', 'Guest Name')}:</span>
-          <span style={{ fontWeight: 700 }}>{voucher.guestName || '—'}</span>
-        </div>
+        {voucher.roomNumber && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: '#64748b' }}>{txt('ຫ້ອງພັກ', 'Room')}:</span>
+            <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#1e3a8a' }}>
+              ຫ້ອງ {voucher.roomNumber}
+            </span>
+          </div>
+        )}
+        {voucher.guestName && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: '#64748b' }}>{txt('ຊື່ແຂກພັກ', 'Guest Name')}:</span>
+            <span style={{ fontWeight: 700 }}>{voucher.guestName}</span>
+          </div>
+        )}
         {voucher.guestPhone && (
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
             <span style={{ color: '#64748b' }}>{txt('ເບີໂທ', 'Phone')}:</span>

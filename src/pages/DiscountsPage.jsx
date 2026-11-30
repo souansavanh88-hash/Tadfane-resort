@@ -78,11 +78,6 @@ export default function DiscountsPage() {
       return;
     }
 
-    if (!guestName.trim() && !roomNumber.trim()) {
-      toast('ກະລຸນາເລືອກຫ້ອງ ຫຼື ໃສ່ຊື່ແຂກ', 'warning');
-      return;
-    }
-
     const newVoucher = addDiscountVoucher({
       bookingId: selectedBookingId || null,
       roomNumber: roomNumber.trim(),
@@ -101,11 +96,9 @@ export default function DiscountsPage() {
 
     // Reset Form
     setSelectedBookingId('');
-    if (guestMode === 'walkin') {
-      setRoomNumber('');
-      setGuestName('');
-      setGuestPhone('');
-    }
+    setRoomNumber('');
+    setGuestName('');
+    setGuestPhone('');
 
     if (andPrint) {
       setPrintingVoucher(newVoucher);
@@ -203,100 +196,27 @@ export default function DiscountsPage() {
           </div>
 
           <form onSubmit={(e) => handleSubmit(e, true)}>
-            {/* Mode: In-House Guest vs Walk-in */}
-            <div className="form-group" style={{ marginBottom: '14px' }}>
-              <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                ເລືອກປະເພດລູກຄ້າ:
+            {/* In-House Guest Select (Optional) */}
+            <div className="form-group">
+              <label className="form-label" style={{ fontWeight: 600 }}>
+                🏨 ເລືອກຫ້ອງພັກ (ຖ້າມີ):
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <button
-                  type="button"
-                  className={`btn ${guestMode === 'in_house' ? 'btn-primary' : 'btn-ghost'}`}
-                  style={{ padding: '8px 10px', fontSize: '0.85rem' }}
-                  onClick={() => setGuestMode('in_house')}
-                >
-                  🏨 ແຂກທີ່ພັກຢູ່ຣີສອດ
-                </button>
-                <button
-                  type="button"
-                  className={`btn ${guestMode === 'walkin' ? 'btn-primary' : 'btn-ghost'}`}
-                  style={{ padding: '8px 10px', fontSize: '0.85rem' }}
-                  onClick={() => {
-                    setGuestMode('walkin');
-                    setSelectedBookingId('');
-                  }}
-                >
-                  👤 ແຂກທົ່ວໄປ / Walk-in
-                </button>
-              </div>
-            </div>
-
-            {/* In-House Guest Select */}
-            {guestMode === 'in_house' ? (
-              <div className="form-group">
-                <label className="form-label">
-                  ເລືອກຫ້ອງແຂກທີ່ພັກຢູ່ <span className="required">*</span>
-                </label>
-                <select
-                  className="form-select"
-                  value={selectedBookingId}
-                  onChange={e => handleBookingChange(e.target.value)}
-                >
-                  <option value="">— ເລືອກຫ້ອງພັກທີ່ພວມພັກຢູ່ —</option>
-                  {checkedInBookings.map(b => {
-                    const r = rooms.find(rm => rm.id === b.roomId);
-                    const isCheckedIn = b.status === 'checked_in';
-                    return (
-                      <option key={b.id} value={b.id}>
-                        {isCheckedIn ? '🟢' : '🟡'} ຫ້ອງ {r?.number || b.roomId} — {b.guestName} ({b.checkIn} ຫາ {b.checkOut})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            ) : null}
-
-            {/* Guest details row */}
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">ເລກຫ້ອງ / ໂຕະ</label>
-                <input
-                  className="form-input"
-                  placeholder="ເຊັ່ນ: ຫ້ອງ 1A"
-                  value={roomNumber}
-                  onChange={e => setRoomNumber(e.target.value)}
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label">ຊື່ແຂກ / ລູກຄ້າ <span className="required">*</span></label>
-                <input
-                  className="form-input"
-                  placeholder="ຊື່ແຂກ..."
-                  value={guestName}
-                  onChange={e => setGuestName(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="form-row">
-              <div className="form-group">
-                <label className="form-label">ເບີໂທ (WhatsApp)</label>
-                <input
-                  className="form-input"
-                  placeholder="020..."
-                  value={guestPhone}
-                  onChange={e => setGuestPhone(e.target.value)}
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label">ໃຊ້ໄດ້ຮອດວັນທີ (Check-out)</label>
-                <input
-                  className="form-input"
-                  type="date"
-                  value={validUntil}
-                  onChange={e => setValidUntil(e.target.value)}
-                />
-              </div>
+              <select
+                className="form-select"
+                value={selectedBookingId}
+                onChange={e => handleBookingChange(e.target.value)}
+              >
+                <option value="">— ບິນສ່ວນຫຼຸດທົ່ວໄປ (ບໍ່ລະບຸຫ້ອງ) —</option>
+                {checkedInBookings.map(b => {
+                  const r = rooms.find(rm => rm.id === b.roomId);
+                  const isCheckedIn = b.status === 'checked_in';
+                  return (
+                    <option key={b.id} value={b.id}>
+                      {isCheckedIn ? '🟢' : '🟡'} ຫ້ອງ {r?.number || b.roomId} — {b.guestName}
+                    </option>
+                  );
+                })}
+              </select>
             </div>
 
             {/* Category */}
