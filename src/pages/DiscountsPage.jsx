@@ -102,7 +102,17 @@ export default function DiscountsPage() {
 
     if (andPrint) {
       setPrintingVoucher(newVoucher);
+      setTimeout(() => {
+        window.print();
+      }, 350);
     }
+  };
+
+  const handlePrint = (v) => {
+    setPrintingVoucher(v);
+    setTimeout(() => {
+      window.print();
+    }, 350);
   };
 
   const handleRedeem = (voucher) => {
@@ -358,9 +368,10 @@ export default function DiscountsPage() {
                 💾 ບັນທຶກໄວ້
               </button>
               <button
-                type="submit"
+                type="button"
                 className="btn btn-primary"
                 style={{ flex: 1.5, padding: '12px', fontWeight: 700 }}
+                onClick={(e) => handleSubmit(e, true)}
               >
                 🖨️ ອອກບິນ & ພິມບິນ
               </button>
@@ -494,9 +505,9 @@ export default function DiscountsPage() {
                           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
-                              className="btn btn-ghost btn-sm"
-                              style={{ padding: '4px 8px', fontSize: '0.75rem' }}
-                              onClick={() => setPrintingVoucher(v)}
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '4px 10px', fontSize: '0.78rem', fontWeight: 700 }}
+                              onClick={() => handlePrint(v)}
                               title="ພິມໃບບິນສ່ວນຫຼຸດ"
                             >
                               🖨️ ພິມ
@@ -542,7 +553,7 @@ export default function DiscountsPage() {
           onClick={(e) => e.target === e.currentTarget && setPrintingVoucher(null)}
           style={{ zIndex: 9999 }}
         >
-          <div className="modal" style={{ maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div className="modal" style={{ maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <span className="modal-title">🏷️ ບິນສ່ວນຫຼຸດ ({printingVoucher.id})</span>
               <button type="button" className="modal-close" onClick={() => setPrintingVoucher(null)}>✕</button>
@@ -553,6 +564,19 @@ export default function DiscountsPage() {
                 hotelInfo={hotelInfo}
                 onClose={() => setPrintingVoucher(null)}
               />
+            </div>
+            <div className="modal-footer no-print" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setPrintingVoucher(null)}>
+                ✅ ປິດ
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                style={{ fontWeight: 800, padding: '10px 24px', fontSize: '1rem' }}
+                onClick={() => window.print()}
+              >
+                🖨️ ສັ່ງພິມບິນ / Print
+              </button>
             </div>
           </div>
         </div>

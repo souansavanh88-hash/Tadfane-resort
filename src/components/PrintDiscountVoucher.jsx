@@ -32,6 +32,84 @@ export default function PrintDiscountVoucher({ voucher, hotelInfo, onClose }) {
     window.open(url, '_blank');
   };
 
+  const handlePrint = () => {
+    try {
+      window.print();
+    } catch {
+      openPrintWindow();
+    }
+  };
+
+  const openPrintWindow = () => {
+    const pw = window.open('', '_blank', 'width=450,height=600');
+    if (!pw) {
+      window.print();
+      return;
+    }
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>ບິນສ່ວນຫຼຸດ - ${voucherId}</title>
+        <meta charset="utf-8">
+        <style>
+          body { font-family: 'Noto Sans Lao', system-ui, -apple-system, sans-serif; margin: 0; padding: 20px; color: #1e293b; background: #fff; }
+          .voucher-box { max-width: 380px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px; box-sizing: border-box; }
+          .header { text-align: center; margin-bottom: 12px; }
+          .title { font-size: 20px; font-weight: 800; color: #166534; }
+          .sub { font-size: 13px; font-weight: 700; color: #334155; }
+          .contact { font-size: 11px; color: #64748b; margin-top: 2px; }
+          .badge { background: #ecfdf5; border: 2px solid #059669; border-radius: 8px; padding: 8px; text-align: center; margin: 12px 0; font-size: 16px; font-weight: 900; color: #065f46; }
+          .row { display: flex; justify-content: space-between; margin: 5px 0; font-size: 13px; }
+          .discount-box { background: #166534; color: #fff; border-radius: 8px; padding: 14px; text-align: center; margin: 14px 0; }
+          .discount-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.9; }
+          .discount-val { font-size: 28px; font-weight: 900; margin: 4px 0; }
+          .terms { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #475569; margin: 12px 0; line-height: 1.5; }
+          .footer { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd5e1; font-size: 11px; text-align: center; }
+          @media print {
+            body { padding: 0; background: #fff; }
+            .voucher-box { border: none; padding: 10px; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="voucher-box">
+          <div class="header">
+            <div class="title">ຣີສອດ ຕາດຟານ</div>
+            <div class="sub">TAD FANE RESORT</div>
+            <div class="contact">ໂທ: ${hotelInfo?.phone || '020 5553 4000'} · tadfane-resort.com</div>
+          </div>
+          <div class="badge">🏷️ ບິນສ່ວນຫຼຸດ / DISCOUNT VOUCHER</div>
+          <div class="row"><span>ເລກທີບິນ:</span><b>${voucherId}</b></div>
+          <div class="row"><span>ວັນທີ:</span><span>${issueDate}</span></div>
+          ${voucher.roomNumber ? `<div class="row"><span>ຫ້ອງພັກ:</span><b style="color: #1e3a8a;">ຫ້ອງ ${voucher.roomNumber}</b></div>` : ''}
+          ${voucher.guestName ? `<div class="row"><span>ຊື່ແຂກ:</span><b>${voucher.guestName}</b></div>` : ''}
+          <div class="row"><span>ລາຍການ:</span><b style="color: #047857;">${voucher.categoryLabel || voucher.category || 'ສ່ວນຫຼຸດກິດຈະກຳ'}</b></div>
+          <div class="discount-box">
+            <div class="discount-title">ມູນຄ່າສ່ວນຫຼຸດ / DISCOUNT</div>
+            <div class="discount-val">${discountDisplay}</div>
+          </div>
+          <div class="terms">
+            <b>📌 ເງື່ອນໄຂການນຳໃຊ້:</b><br/>
+            • ໃຊ້ໄດ້ສະເພາະແຂກທີ່ພັກຢູ່ຣີສອດຕາດຟານເທົ່ານັ້ນ<br/>
+            • ກະລຸນາຍື່ນໃບບິນນີ້ໃຫ້ພະນັກງານກ່ອນຊຳລະຄ່າບໍລິການ<br/>
+            • ບໍ່ສາມາດປ່ຽນເປັນເງິນສົດໄດ້
+          </div>
+          <div class="footer">
+            <div style="flex: 1;">ພະນັກງານ: <b>${voucher.issuedBy || 'Staff'}</b></div>
+            <div style="flex: 1;">ລາຍເຊັນ: _______________</div>
+          </div>
+        </div>
+        <script>
+          setTimeout(function() { window.print(); }, 200);
+        </script>
+      </body>
+      </html>
+    `;
+    pw.document.write(html);
+    pw.document.close();
+  };
+
   const txt = (lo, en) => {
     if (langMode === 'en') return en;
     if (langMode === 'lo') return lo;
@@ -84,14 +162,23 @@ export default function PrintDiscountVoucher({ voucher, hotelInfo, onClose }) {
             🇬🇧 English
           </button>
         </div>
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            style={{ flex: 1, padding: '8px 12px' }}
-            onClick={() => window.print()}
+            style={{ flex: 1, padding: '8px 12px', fontWeight: 700 }}
+            onClick={handlePrint}
           >
-            🖨️ ພິມບິນສ່ວນຫຼຸດ
+            🖨️ ສັ່ງພິມບິນສ່ວນຫຼຸດ
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ padding: '8px 10px', fontSize: '0.78rem' }}
+            onClick={openPrintWindow}
+            title="ເປີດໜ້າຕ່າງພິມໃໝ່ແຍກຕ່າງຫາກ"
+          >
+            📄 ເປີດໜ້າພິມ
           </button>
           <button
             type="button"
