@@ -243,16 +243,16 @@ export default function GuestSelfEntryModal({
 
               <div style={{ display: 'inline-block', background: '#fff', padding: '10px', borderRadius: '10px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', marginBottom: '12px' }}>
                 <img
-                  src="/qr_code.jpg"
-                  alt="BCEL One QR Code"
+                  src={hotelInfo?.bankQrImage || '/qr_code.jpg'}
+                  alt="Payment QR Code"
                   style={{ width: '190px', height: '190px', objectFit: 'contain', display: 'block' }}
                 />
               </div>
 
               <div style={{ fontSize: '0.82rem', color: '#334155', lineHeight: 1.6, textAlign: 'left', maxWidth: '340px', margin: '0 auto' }}>
-                <div>🏦 <strong>ທະນາຄານ:</strong> ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)</div>
-                <div>👤 <strong>ຊື່ບັນຊີ:</strong> ຣີສອດ ຕາດຟານ (Tad Fane Resort)</div>
-                <div>🔢 <strong>ເລກບັນຊີ:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#1e40af' }}>160-12-00-01234567-001</span></div>
+                <div>🏦 <strong>ທະນາຄານ:</strong> {hotelInfo?.bankName || 'ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)'}</div>
+                <div>👤 <strong>ຊື່ບັນຊີ:</strong> {hotelInfo?.bankAccountName || 'ຣີສອດ ຕາດຟານ (Tad Fane Resort)'}</div>
+                <div>🔢 <strong>ເລກບັນຊີ:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#1e40af' }}>{hotelInfo?.bankAccountNumber || '160-12-00-01234567-001'}</span></div>
               </div>
             </div>
 

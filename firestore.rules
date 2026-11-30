@@ -74,7 +74,7 @@ service cloud.firestore {
     }
     match /hotel_info/{id} {
       allow read: if true;
-      allow write: if isOwner();
+      allow write: if isFrontDesk();
     }
     // ຮູບຄຸນນະພາບສູງ: 1 ຮູບ = 1 ເອກະສານ (ຫ້ອງ/ກິດຈະກຳ ເກັບພຽງ "fsimg:{id}")
     match /hotel_images/{id} {

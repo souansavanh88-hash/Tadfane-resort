@@ -135,6 +135,25 @@ export default function SettingsPage() {
   const [showAddRoom, setShowAddRoom] = useState(false);
   const [showAddUser, setShowAddUser] = useState(false);
   const [hotelForm, setHotelForm] = useState({ ...hotelInfo });
+  const qrFileInputRef = useRef();
+
+  useEffect(() => {
+    if (hotelInfo) {
+      setHotelForm(p => ({ ...p, ...hotelInfo }));
+    }
+  }, [hotelInfo]);
+
+  const handleQrImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, { maxDim: 800, maxChars: 300000 });
+      setHotelForm(p => ({ ...p, bankQrImage: compressed }));
+      toast('📷 ອັບໂຫຼດຮູບ QR Code ຮຽບຮ້ອຍແລ້ວ! ກົດ "ບັນທຶກ" ເພື່ອບັນທຶກລົງລະບົບ', 'info');
+    } catch (err) {
+      toast(`ອັບໂຫຼດຮູບບໍ່ສຳເລັດ: ${err.message}`, 'error');
+    }
+  };
 
   const tabs = [
     { key: 'hotel', label: '🏨 ຣີສອດ' },
@@ -211,6 +230,125 @@ export default function SettingsPage() {
               <label className="form-label">ເວລາ Check-out</label>
               <input className="form-input" type="time" value={hotelForm.checkOutTime || '12:00'}
                 onChange={e => setHotelForm(p => ({ ...p, checkOutTime: e.target.value }))} />
+            </div>
+          </div>
+
+          {/* 💳 ຂໍ້ມູນບັນຊີທະນາຄານ & QR Code ຮັບເງິນ */}
+          <div style={{
+            background: 'var(--bg-elevated)',
+            padding: '20px',
+            borderRadius: 'var(--radius)',
+            border: '2px solid #93c5fd',
+            marginBottom: '20px',
+            marginTop: '10px',
+            boxShadow: '0 2px 8px rgba(37, 99, 235, 0.08)',
+          }}>
+            <div style={{
+              fontWeight: 800,
+              fontSize: '1.05rem',
+              marginBottom: '14px',
+              color: '#1d4ed8',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}>
+              💳 ຂໍ້ມູນບັນຊີທະນາຄານ & ຮູບ QR Code ຮັບເງິນ (Payment Details & QR)
+            </div>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '16px', lineHeight: 1.5 }}>
+              ຂໍ້ມູນນີ້ຈະສະແດງໃຫ້ລູກຄ້າເຫັນໃນໜ້າຈອງອອນລາຍ, ໜ້າສະແກນ QR ໂອນເງິນ, ແລະ ໃນໃບຮັບເງິນຊຳລະຄ່າຫ້ອງ.
+            </div>
+
+            <div className="form-row">
+              <div className="form-group">
+                <label className="form-label" style={{ fontWeight: 700 }}>🏦 ຊື່ທະນາຄານ</label>
+                <input
+                  className="form-input"
+                  value={hotelForm.bankName || ''}
+                  placeholder="ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)"
+                  onChange={e => setHotelForm(p => ({ ...p, bankName: e.target.value }))}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" style={{ fontWeight: 700 }}>👤 ຊື່ເຈົ້າຂອງບັນຊີ</label>
+                <input
+                  className="form-input"
+                  value={hotelForm.bankAccountName || ''}
+                  placeholder="ຣີສອດ ຕາດຟານ (Tad Fane Resort)"
+                  onChange={e => setHotelForm(p => ({ ...p, bankAccountName: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" style={{ fontWeight: 700 }}>🔢 ເລກບັນຊີທະນາຄານ</label>
+              <input
+                className="form-input"
+                style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '1.1rem', color: '#1d4ed8', letterSpacing: '0.5px' }}
+                value={hotelForm.bankAccountNumber || ''}
+                placeholder="160-12-00-01234567-001"
+                onChange={e => setHotelForm(p => ({ ...p, bankAccountNumber: e.target.value }))}
+              />
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontWeight: 700 }}>📷 ຮູບ QR Code ຮັບເງິນ (BCEL One / OnePay / QR ທະນາຄານ)</label>
+              <div style={{ display: 'flex', gap: '20px', alignItems: 'center', flexWrap: 'wrap', marginTop: '10px' }}>
+                <div style={{
+                  width: '150px',
+                  height: '150px',
+                  borderRadius: '12px',
+                  border: '2px solid #bfdbfe',
+                  background: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                  padding: '6px',
+                  boxShadow: '0 4px 10px rgba(0,0,0,0.07)',
+                }}>
+                  <img
+                    src={hotelForm.bankQrImage || '/qr_code.jpg'}
+                    alt="Payment QR Code"
+                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  />
+                </div>
+                <div style={{ flex: '1 1 240px' }}>
+                  <input
+                    ref={qrFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handleQrImageUpload}
+                  />
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ fontWeight: 700, padding: '9px 16px' }}
+                      onClick={() => qrFileInputRef.current?.click()}
+                    >
+                      📷 ອັບໂຫຼດຮູບ QR ໃໝ່
+                    </button>
+                    {hotelForm.bankQrImage && hotelForm.bankQrImage !== '/qr_code.jpg' && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: '#dc2626', borderColor: '#fca5a5' }}
+                        onClick={() => {
+                          setHotelForm(p => ({ ...p, bankQrImage: '/qr_code.jpg' }));
+                          toast('ປ່ຽນກັບມາໃຊ້ຮູບ QR ເລີ່ມຕົ້ນແລ້ວ (ຢ່າລືມກົດບັນທຶກ)', 'info');
+                        }}
+                      >
+                        ✕ ໃຊ້ຮູບເລີ່ມຕົ້ນ
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                    💡 <strong>ຄຳແນະນຳ:</strong> ທ່ານສາມາດແຄັບໜ້າຈໍ QR ຮັບເງິນຈາກແອັບ BCEL One ຫຼື ແອັບທະນາຄານຂອງທ່ານ ແລ້ວກົດປຸ່ມ <strong>"📷 ອັບໂຫຼດຮູບ QR ໃໝ່"</strong> ດ້ານເທິງ.
+                    <br />ເມື່ອອັບໂຫຼດແລ້ວ ກະລຸນາກົດປຸ່ມ <strong>"💾 ບັນທຶກ"</strong> ດ້ານລຸ່ມ ເພື່ອນຳໃຊ້ທັນທີ.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
           <div style={{ background: 'var(--bg-elevated)', padding: '16px', borderRadius: 'var(--radius)', border: '1px solid var(--border)', marginBottom: '16px', marginTop: '16px' }}>

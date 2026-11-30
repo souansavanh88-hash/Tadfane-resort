@@ -283,6 +283,10 @@ export const initialHotelInfo = {
   currencySymbol: '₭',
   checkInTime: '14:00',
   checkOutTime: '12:00',
+  bankName: 'ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)',
+  bankAccountName: 'ຣີສອດ ຕາດຟານ (Tad Fane Resort)',
+  bankAccountNumber: '160-12-00-01234567-001',
+  bankQrImage: '/qr_code.jpg',
 };
 
 export const initialActivities = [

@@ -2076,34 +2076,35 @@ function BookingSuccess({ booking, onBack, onGoLogin, t }) {
                   ຊ່ອງທາງການໂອນເງິນ:
                 </p>
                 <p style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '12px' }}>
-                  ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)
+                  {hotelInfo?.bankName || 'ທະນາຄານການຄ້າຕ່າງປະເທດລາວ (BCEL)'}
                 </p>
                 
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
                   ຊື່ບັນຊີ:
                 </p>
                 <p style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '12px' }}>
-                  ຣີສອດ ຕາດຟານ (Tad Fane Resort)
+                  {hotelInfo?.bankAccountName || 'ຣີສອດ ຕາດຟານ (Tad Fane Resort)'}
                 </p>
                 
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  ເລກບັນຊີ LAK:
+                  ເລກບັນຊີ:
                 </p>
                 <p style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--primary-light)', fontFamily: 'monospace', letterSpacing: '0.5px' }}>
-                  160-12-00-01234567-001
+                  {hotelInfo?.bankAccountNumber || '160-12-00-01234567-001'}
                 </p>
               </div>
               
               <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '0 auto' }}>
                 <img 
-                  src="/qr_code.jpg" 
-                  alt="BCEL One QR Code" 
+                  src={hotelInfo?.bankQrImage || '/qr_code.jpg'} 
+                  alt="Payment QR Code" 
                   style={{ 
                     width: '145px', 
                     height: '145px', 
                     borderRadius: '12px', 
                     border: '3px solid var(--border)',
-                    background: '#fff' 
+                    background: '#fff',
+                    objectFit: 'contain',
                   }} 
                 />
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '6px', fontWeight: 600 }}>

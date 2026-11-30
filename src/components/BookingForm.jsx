@@ -19,7 +19,7 @@ export default function BookingForm({
   onClose,
   onBack,
 }) {
-  const { rooms, createBooking, updateBooking, isRoomAvailableForDates, quoteStay } = useHotel();
+  const { rooms, createBooking, updateBooking, isRoomAvailableForDates, quoteStay, hotelInfo } = useHotel();
   const { currentUser, users } = useAuth();
   const { toast } = useToast();
 
@@ -345,13 +345,13 @@ export default function BookingForm({
               marginBottom: '14px',
             }}>
               <div style={{ fontWeight: 800, color: '#1e40af', fontSize: '0.92rem', marginBottom: '4px' }}>
-                💳 QR Code ສຳລັບໃຫ້ລູກຄ້າໂອນເງິນ (BCEL One)
+                💳 QR Code ສຳລັບໃຫ້ລູກຄ້າໂອນເງິນ ({hotelInfo?.bankName ? hotelInfo.bankName.split('(')[1]?.replace(')', '') || hotelInfo.bankName : 'BCEL One'})
               </div>
               <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '8px' }}>
-                ຍອດໂອນ: <strong style={{ color: '#15803d', fontSize: '1rem' }}>{formatCurrency(completedReceipt.booking.totalAmount)}</strong> · ບັນຊີ: 160-12-00-01234567-001 (ຣີສອດ ຕາດຟານ)
+                ຍອດໂອນ: <strong style={{ color: '#15803d', fontSize: '1rem' }}>{formatCurrency(completedReceipt.booking.totalAmount)}</strong> · ບັນຊີ: {hotelInfo?.bankAccountNumber || '160-12-00-01234567-001'} ({hotelInfo?.bankAccountName || 'ຣີສອດ ຕາດຟານ'})
               </div>
               <div style={{ display: 'inline-block', background: '#fff', padding: '6px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
-                <img src="/qr_code.jpg" alt="BCEL QR" style={{ width: '140px', height: '140px', display: 'block' }} />
+                <img src={hotelInfo?.bankQrImage || '/qr_code.jpg'} alt="Payment QR" style={{ width: '140px', height: '140px', objectFit: 'contain', display: 'block' }} />
               </div>
               <div style={{ fontSize: '0.76rem', color: '#b45309', marginTop: '6px', fontWeight: 600 }}>
                 💡 ເມື່ອລູກຄ້າໂອນເງິນແລ້ວ ພຽງແຕ່ກົດປຸ່ມ <strong>"✅ ຮັບເງິນແລ້ວ (ຢືນຢັນ)"</strong> ຢູ່ໜ້າຕາຕະລາງ ເພື່ອປ່ຽນສະຖານະເປັນຈອງແລ້ວ!
