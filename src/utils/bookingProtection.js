@@ -6,9 +6,29 @@
 // 4. Overbooking Guard (ກວດສອບກັນຈອງຊ້ອນທຸກຂັ້ນຕອນ)
 // ============================================================================
 
-const EMERGENCY_LEDGER_KEY = 'tadfane_emergency_ledger_v2';
+const EMERGENCY_LEDGER_KEY = 'tadfane_emergency_ledger_v3';
 const DRAFT_KEY = 'tadfane_booking_draft_v2';
 const MAX_LEDGER_ENTRIES = 300;
+
+// 🧹 ລຶບ cache ທົດລອງເກົ່າອອກຈາກເຄື່ອງເມື່ອຂຶ້ນລະບົບຕົວຈິງ (Go-Live Clean)
+if (typeof window !== 'undefined') {
+  try {
+    if (!localStorage.getItem('tadfane_go_live_clean_v1')) {
+      localStorage.removeItem('tadfane_emergency_ledger_v1');
+      localStorage.removeItem('tadfane_emergency_ledger_v2');
+      localStorage.removeItem('tadfane_public_catalog_cache_v2');
+      localStorage.removeItem('hotel_outbox');
+      localStorage.removeItem('tadfane_booking_draft_v2');
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('tadfane_self_book_') || k.startsWith('tadfane_booking_draft_'))) {
+          localStorage.removeItem(k);
+        }
+      }
+      localStorage.setItem('tadfane_go_live_clean_v1', '1');
+    }
+  } catch {}
+}
 
 // Memory cache ສຳລັບກວດການສົ່ງຊ້ຳພາຍໃນ 15 ວິນາທີ (In-memory Deduplication)
 const recentSubmissions = new Map();
