@@ -90,19 +90,20 @@ export function AuthProvider({ children }) {
     // ---------- Cloud (Firebase) ----------
     setIsFirebase(true);
     setEngineFirebaseMode(true);
-    try {
-      const done = await withTimeout(cloud.isSetupDone(), 8000);
-      setNeedsSetup(!done);
-    } catch {
-      // ເນັດຊ້າ: ສົມມຸດວ່າຕັ້ງຄ່າແລ້ວ (ໜ້າເຂົ້າລະບົບຈະແຈ້ງ error ເອງຖ້າມີບັນຫາ)
-      setNeedsSetup(false);
-    }
+    // ກວດສອບ setup ແບບ background ບໍ່ໃຫ້ຊ້າ/ຄ້າງໜ້າຈໍລູກຄ້າ
+    cloud.isSetupDone()
+      .then(done => setNeedsSetup(!done))
+      .catch(() => setNeedsSetup(false));
+
     authUnsub.current?.();
     await new Promise((resolve) => {
       let first = true;
+      const timer = setTimeout(() => {
+        if (first) { first = false; resolve(); }
+      }, 800);
       authUnsub.current = cloud.watchAuth((profile) => {
         setCurrentUser(profile);
-        if (first) { first = false; resolve(); }
+        if (first) { first = false; clearTimeout(timer); resolve(); }
       });
     });
     setReady(true);

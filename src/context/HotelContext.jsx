@@ -107,22 +107,42 @@ export function HotelProvider({ children }) {
   const [syncStatus, setSyncStatus] = useState(engine.getStatus());
 
   // ================== PUBLIC DATA (ລູກຄ້າ — ບໍ່ login) ==================
-  const [catalog, setCatalog] = useState(null);
+  const [catalog, setCatalog] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem('tadfane_public_catalog_cache_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.rooms) && parsed.rooms.length > 0) return parsed;
+      }
+    } catch {}
+    return null;
+  });
 
   const loadCatalog = useCallback(async () => {
     try {
-      if (engine.isFirebase()) {
-        setCatalog(await cloud.fetchCatalog());
-        setDataError('');
-        return;
+      let c = null;
+      if (engine.isFirebase() || (typeof window !== 'undefined' && !window.location.hostname.includes('localhost') && !window.location.hostname.includes('127.0.0.1'))) {
+        c = await cloud.fetchCatalog();
+      } else {
+        c = await api('/api/public/catalog', { auth: false });
       }
-      const c = await api('/api/public/catalog', { auth: false });
-      setCatalog(c);
+      if (c && Array.isArray(c.rooms) && c.rooms.length > 0) {
+        setCatalog(c);
+        try {
+          localStorage.setItem('tadfane_public_catalog_cache_v2', JSON.stringify(c));
+        } catch {}
+      }
       setDataError('');
     } catch (e) {
       setDataError(e.message);
     }
   }, []);
+
+  // ໂຫຼດຂໍ້ມູນຫ້ອງລູກຄ້າທັນທີຕັ້ງແຕ່ເປີດແອັບ (ບໍ່ຕ້ອງລໍຖ້າ auth)
+  useEffect(() => {
+    loadCatalog();
+  }, [loadCatalog]);
 
   const startSync = useCallback(() => {
     setDataReady(false);

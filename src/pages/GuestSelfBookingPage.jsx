@@ -27,10 +27,29 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
     ) || null;
   };
 
+  const paramPrice = Number(searchParams.get('price')) || 630000;
+  const paramType = searchParams.get('type') || 'standard';
+
+  const fallbackRoom = useMemo(() => {
+    if (!roomId) return null;
+    return {
+      id: roomId,
+      number: roomId,
+      type: paramType,
+      price: paramPrice,
+      capacity: 2,
+    };
+  }, [roomId, paramType, paramPrice]);
+
   const selectedRooms = useMemo(() => {
     const ids = roomIdsParam.split(',').map(s => s.trim()).filter(Boolean);
-    return ids.map(id => findRoom(id)).filter(Boolean);
-  }, [rooms, roomIdsParam]);
+    const list = ids.map(id => findRoom(id)).filter(Boolean);
+    if (list.length > 0) return list;
+    if (ids.length > 0) {
+      return ids.map(id => ({ id, number: id, type: paramType, price: paramPrice, capacity: 2 }));
+    }
+    return fallbackRoom ? [fallbackRoom] : [];
+  }, [rooms, roomIdsParam, fallbackRoom, paramType, paramPrice]);
 
   // Optional manual override when guest taps "➕ ຈອງຫ້ອງຕໍ່ໄປ"
   const [overrideRoom, setOverrideRoom] = useState(null);
@@ -40,9 +59,13 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
   const targetRoom = useMemo(() => {
     if (overrideRoom) return overrideRoom;
     if (selectedRooms.length > 0) return selectedRooms[0];
-    if (roomId) return findRoom(roomId);
-    return null;
-  }, [overrideRoom, selectedRooms, roomId, rooms]);
+    if (roomId) {
+      const found = findRoom(roomId);
+      if (found) return found;
+      return fallbackRoom;
+    }
+    return fallbackRoom || (rooms && rooms.length > 0 ? rooms[0] : null);
+  }, [overrideRoom, selectedRooms, roomId, rooms, fallbackRoom]);
 
   const sid = searchParams.get('sid') || '';
 
@@ -226,8 +249,8 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
     window.open(`https://api.whatsapp.com/send?phone=${wa}&text=${encodeURIComponent(msg)}`, '_blank');
   };
 
-  // If rooms catalog is still loading
-  if (!rooms || rooms.length === 0) {
+  // If no room is identified and rooms catalog is still loading
+  if (!targetRoom && (!rooms || rooms.length === 0)) {
     return (
       <div style={{
         minHeight: '100vh',
