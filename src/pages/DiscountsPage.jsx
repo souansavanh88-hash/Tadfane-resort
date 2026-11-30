@@ -32,6 +32,7 @@ export default function DiscountsPage() {
   const [selectedBookingId, setSelectedBookingId] = useState('');
   const [category, setCategory] = useState('zipline');
   const [customCategory, setCustomCategory] = useState('');
+  const [paxCount, setPaxCount] = useState('1');
   const [percent, setPercent] = useState('10');
   const [roomNumber, setRoomNumber] = useState('');
   const [guestName, setGuestName] = useState('');
@@ -50,6 +51,7 @@ export default function DiscountsPage() {
       setRoomNumber('');
       setGuestName('');
       setGuestPhone('');
+      setPaxCount('1');
       setValidUntil(todayStr());
       return;
     }
@@ -59,6 +61,7 @@ export default function DiscountsPage() {
       setRoomNumber(r?.number || b.roomId || '');
       setGuestName(b.guestName || '');
       setGuestPhone(b.guestPhone || '');
+      setPaxCount(String(b.guestCount || b.adults || 1));
       setValidUntil(b.checkOut || todayStr());
     }
   };
@@ -80,6 +83,7 @@ export default function DiscountsPage() {
       roomNumber: roomNumber.trim(),
       guestName: guestName.trim(),
       guestPhone: guestPhone.trim(),
+      paxCount: Number(paxCount || 1),
       category,
       categoryLabel: finalCategoryLabel,
       discountType: 'percent',
@@ -96,6 +100,7 @@ export default function DiscountsPage() {
     setRoomNumber('');
     setGuestName('');
     setGuestPhone('');
+    setPaxCount('1');
 
     if (andPrint) {
       setPrintingVoucher(newVoucher);
@@ -259,6 +264,69 @@ export default function DiscountsPage() {
                 />
               </div>
             )}
+
+            {/* Guest Count / Pax Section */}
+            <div className="form-group">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <label className="form-label" style={{ margin: 0, fontWeight: 700 }}>
+                  👥 ຈຳນວນຄົນ (Pax)
+                </label>
+                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#166534', background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '2px 10px', borderRadius: '6px' }}>
+                  {paxCount || 1} ຄົນ
+                </span>
+              </div>
+
+              {/* Quick pax count buttons */}
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                {['1', '2', '3', '4', '5', '6', '8', '10'].map(cnt => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    className={`btn btn-sm ${paxCount === cnt ? 'btn-primary' : 'btn-ghost'}`}
+                    style={{
+                      padding: '6px 12px',
+                      fontSize: '0.85rem',
+                      fontWeight: paxCount === cnt ? 800 : 600,
+                      borderRadius: '8px',
+                      border: paxCount === cnt ? 'none' : '1px solid var(--border)'
+                    }}
+                    onClick={() => setPaxCount(cnt)}
+                  >
+                    {cnt} ຄົນ
+                  </button>
+                ))}
+              </div>
+
+              {/* Stepper with custom input */}
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ width: '40px', height: '38px', fontSize: '1.2rem', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => setPaxCount(prev => String(Math.max(1, Number(prev || 1) - 1)))}
+                >
+                  −
+                </button>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="1"
+                  max="100"
+                  placeholder="ຈຳນວນຄົນ..."
+                  value={paxCount}
+                  onChange={e => setPaxCount(e.target.value)}
+                  style={{ textAlign: 'center', fontWeight: 800, fontSize: '1.1rem', flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ width: '40px', height: '38px', fontSize: '1.2rem', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => setPaxCount(prev => String(Number(prev || 1) + 1))}
+                >
+                  +
+                </button>
+              </div>
+            </div>
 
             {/* Discount Value Section (%) */}
             <div style={{
@@ -454,7 +522,7 @@ export default function DiscountsPage() {
                             {v.categoryLabel || v.category}
                           </div>
                           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-                            ຮອດ: {formatDate(v.validUntil)}
+                            {v.paxCount ? <span style={{ fontWeight: 700, color: '#047857' }}>👥 {v.paxCount} ຄົນ · </span> : ''}ຮອດ: {formatDate(v.validUntil)}
                           </div>
                         </td>
                         <td>

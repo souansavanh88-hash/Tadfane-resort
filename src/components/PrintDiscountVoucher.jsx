@@ -133,6 +133,11 @@ export function getVoucherPrintHtml(voucher, hotelInfo) {
       <span class="info-label">ຊື່ແຂກ (Guest Name):</span>
       <span class="info-val">${voucher.guestName}</span>
     </div>` : ''}
+    ${voucher.paxCount ? `
+    <div class="info-row">
+      <span class="info-label">ຈຳນວນຄົນ (Pax / Guests):</span>
+      <span class="info-val" style="color: #047857; font-weight: 800;">👥 ${voucher.paxCount} ຄົນ</span>
+    </div>` : ''}
     <div class="info-row">
       <span class="info-label">ລາຍການສ່ວນຫຼຸດ:</span>
       <span class="info-val" style="color: #047857;">${voucher.categoryLabel || voucher.category || 'ສ່ວນຫຼຸດກິດຈະກຳ'}</span>
@@ -253,7 +258,7 @@ export default function PrintDiscountVoucher({ voucher, hotelInfo, onClose }) {
 • ເລກທີບິນ: ${voucherId}
 • ຫ້ອງພັກ: ${voucher.roomNumber ? `ຫ້ອງ ${voucher.roomNumber}` : 'ແຂກທົ່ວໄປ'}
 • ຊື່ແຂກ: ${voucher.guestName || '-'}
-• ລາຍການ: ${voucher.categoryLabel || voucher.category || 'ສ່ວນຫຼຸດພິເສດ'}
+${voucher.paxCount ? `• ຈຳນວນຄົນ: ${voucher.paxCount} ຄົນ\n` : ''}• ລາຍການ: ${voucher.categoryLabel || voucher.category || 'ສ່ວນຫຼຸດພິເສດ'}
 • ມູນຄ່າສ່ວນຫຼຸດ: *${discountDisplay}*
 • ໃຊ້ໄດ້ຮອດ: ${validUntil}
 ━━━━━━━━━━━━━━━━━━━━
@@ -434,6 +439,14 @@ export default function PrintDiscountVoucher({ voucher, hotelInfo, onClose }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
             <span style={{ color: '#64748b' }}>{txt('ຊື່ແຂກພັກ', 'Guest Name')}:</span>
             <span style={{ fontWeight: 700 }}>{voucher.guestName}</span>
+          </div>
+        )}
+        {voucher.paxCount && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+            <span style={{ color: '#64748b' }}>{txt('ຈຳນວນຄົນ', 'No. of Guests / Pax')}:</span>
+            <span style={{ fontWeight: 800, color: '#047857' }}>
+              👥 {voucher.paxCount} {txt('ຄົນ', 'Pax')}
+            </span>
           </div>
         )}
         {voucher.guestPhone && (
