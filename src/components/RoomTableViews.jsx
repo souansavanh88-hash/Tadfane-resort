@@ -1622,25 +1622,8 @@ export function DailyLedgerSheet({
           >
             <thead>
               <tr style={{ background: '#EFE6D5', color: 'var(--primary)' }}>
-                <th style={{ border: cellBorder, padding: '7px 4px', textAlign: 'center', width: '52px' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' }}>
-                    <span>ລ/ດ</span>
-                    {isOwnerOrReception && availableRoomIds.length > 0 && (
-                      <input
-                        type="checkbox"
-                        title={allAvailSelected ? 'ຍົກເລີກເລືອກທັງໝົດ' : 'ຕິກເລືອກທຸກຫ້ອງວ່າງ'}
-                        checked={allAvailSelected}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedRoomIdsForMulti(availableRoomIds);
-                          } else {
-                            setSelectedRoomIdsForMulti([]);
-                          }
-                        }}
-                        style={{ cursor: 'pointer', margin: 0, width: '14px', height: '14px' }}
-                      />
-                    )}
-                  </div>
+                <th style={{ border: cellBorder, padding: '7px 4px', textAlign: 'center', width: '44px' }}>
+                  ລ/ດ
                 </th>
                 <th style={{ border: cellBorder, padding: '7px 6px', textAlign: 'left' }}>ຊື່ລູກຄ້າ</th>
                 <th style={{ border: cellBorder, padding: '7px 6px', textAlign: 'left' }}>ຊ່ອງທາງ / ID</th>
@@ -1686,23 +1669,7 @@ export function DailyLedgerSheet({
                 return (
                   <tr key={room.id} style={{ background: rowBg }}>
                     <td style={{ border: cellBorder, padding: '6px 4px', textAlign: 'center', fontWeight: 700, color: 'var(--text-muted)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                        {status === 'available' && isOwnerOrReception ? (
-                          <input
-                            type="checkbox"
-                            checked={selectedRoomIdsForMulti.includes(room.id)}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              setSelectedRoomIdsForMulti(prev =>
-                                prev.includes(room.id) ? prev.filter(id => id !== room.id) : [...prev, room.id]
-                              );
-                            }}
-                            style={{ cursor: 'pointer', margin: 0, width: '14px', height: '14px' }}
-                            title={`ຕິກເພື່ອເລືອກຫ້ອງ ${room.number} ສຳລັບຈອງຫຼາຍຫ້ອງ`}
-                          />
-                        ) : null}
-                        <span>{index}</span>
-                      </div>
+                      {index}
                     </td>
 
                     <td
