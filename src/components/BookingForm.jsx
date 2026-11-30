@@ -905,6 +905,7 @@ export default function BookingForm({
       {/* Guest Self-Entry Modal */}
       {showSelfEntryModal && (
         <GuestSelfEntryModal
+          key={`${selectedRoom?.id || 'room'}-${selectedRoom?.number || ''}-${form.checkIn}-${form.checkOut}`}
           room={selectedRoom}
           allRooms={allSelectedRooms}
           checkIn={form.checkIn}

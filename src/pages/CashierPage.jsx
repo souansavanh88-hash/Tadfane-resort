@@ -200,7 +200,10 @@ export default function CashierPage({ navigate }) {
     };
   }, [bookings, activitySales, today]);
 
-  const selectedEntry = roomEntries.find(e => e.room.id === selectedRoomId) || roomEntries[0] || null;
+  const selectedEntry = roomEntries.find(e =>
+    String(e.room.id).trim().toLowerCase() === String(selectedRoomId).trim().toLowerCase() ||
+    String(e.room.number).trim().toLowerCase() === String(selectedRoomId).trim().toLowerCase()
+  ) || roomEntries[0] || null;
   const selectedRoom = selectedEntry?.room || null;
   const selectedStatus = selectedEntry?.status || 'available';
   const selectedBooking = selectedEntry?.booking || null;
@@ -257,12 +260,7 @@ export default function CashierPage({ navigate }) {
   };
 
   const handleSelectRoom = (entry) => {
-    if (showMultiRoomPicker && selectedRoom && entry.status === 'available' && entry.room.id !== selectedRoom.id) {
-      setExtraRoomIds(prev =>
-        prev.includes(entry.room.id) ? prev.filter(id => id !== entry.room.id) : [...prev, entry.room.id]
-      );
-      return;
-    }
+    // ກົດເລືອກຫ້ອງໃດ ໃຫ້ປ່ຽນມາຫ້ອງນັ້ນທັນທີ 100% (ລ້າງຫ້ອງອື່ນທີ່ເຄີຍເລືອກຄ້າງໄວ້)
     setSelectedRoomId(entry.room.id);
     setExtraRoomIds([]);
     setShowMultiRoomPicker(false);
@@ -1768,6 +1766,7 @@ export default function CashierPage({ navigate }) {
 
       {showCashierSelfEntry && selectedRoom && (
         <GuestSelfEntryModal
+          key={`${selectedRoom?.id || ""}-${selectedRoom?.number || ""}-${checkInDate}-${checkOutDate}`}
           room={selectedRoom}
           allRooms={allSelectedRooms}
           checkIn={checkInDate}

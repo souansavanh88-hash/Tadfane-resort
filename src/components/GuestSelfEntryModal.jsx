@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useToast } from './ToastProvider';
 import {
-  ROOM_TYPES, formatCurrency, formatDate, todayStr, addDays
+  ROOM_TYPES, formatCurrency, formatDate, todayStr, addDays, sortRoomsByNumber
 } from '../data/initialData';
 
 export default function GuestSelfEntryModal({
@@ -15,25 +15,48 @@ export default function GuestSelfEntryModal({
   onClose,
   onBookingCreated,
 }) {
-  const { createBooking, hotelInfo, submitOnlineBooking } = useHotel();
+  const { rooms = [], createBooking, hotelInfo, submitOnlineBooking } = useHotel();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState('qr'); // 'qr' (default for customer scan) | 'tablet'
-  const [useAllRooms, setUseAllRooms] = useState(false); // Default to single room being focused
+  const [currentRoom, setCurrentRoom] = useState(room);
+  const [selectedScope, setSelectedScope] = useState('single'); // 'single' | 'all'
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completedBooking, setCompletedBooking] = useState(null);
   const [sessionToken, setSessionToken] = useState(() => Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
 
+  const sortedHotelRooms = useMemo(() => {
+    return sortRoomsByNumber(rooms || []);
+  }, [rooms]);
+
+  // Sync if room prop changes
+  useEffect(() => {
+    if (room) {
+      setCurrentRoom(room);
+      setSelectedScope('single');
+    }
+  }, [room?.id, room?.number]);
+
   const activeRooms = useMemo(() => {
-    if (!useAllRooms || allRooms.length <= 1) return room ? [room] : [];
-    return allRooms;
-  }, [useAllRooms, allRooms, room]);
+    if (selectedScope === 'all' && allRooms && allRooms.length > 1) {
+      return allRooms;
+    }
+    return currentRoom ? [currentRoom] : (room ? [room] : []);
+  }, [selectedScope, allRooms, currentRoom, room]);
+
+  const handleSelectSpecificRoom = (targetRm) => {
+    if (!targetRm) return;
+    setCurrentRoom(targetRm);
+    setSelectedScope('single');
+    setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
+    toast(`👌 ປ່ຽນເປັນຫ້ອງ ${targetRm.number} ສຳເລັດແລ້ວ!`, 'info');
+  };
 
   // Generate a brand new unique session token whenever room, activeRooms or dates change
   useEffect(() => {
     setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
-  }, [room?.id, activeRooms.length, checkIn, checkOut]);
+  }, [currentRoom?.id, currentRoom?.number, selectedScope, activeRooms.length, checkIn, checkOut]);
 
   const [form, setForm] = useState({
     guestName: '',
@@ -49,10 +72,10 @@ export default function GuestSelfEntryModal({
   const guestLink = useMemo(() => {
     if (typeof window === 'undefined') return '';
     const base = window.location.origin;
-    const rId = room?.number || room?.id || '';
+    const rId = (selectedScope === 'all' && activeRooms.length > 0 ? (activeRooms[0].number || activeRooms[0].id) : (currentRoom?.number || currentRoom?.id || room?.number || room?.id || ''));
     const rIds = (activeRooms.length > 1 ? activeRooms.map(r => r.number || r.id).join(',') : rId);
     return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&sid=${sessionToken}&new=1`;
-  }, [room, activeRooms, checkIn, checkOut, sessionToken]);
+  }, [currentRoom, room, activeRooms, selectedScope, checkIn, checkOut, sessionToken]);
 
   const qrImageUrl = useMemo(() => {
     return `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=8&data=${encodeURIComponent(guestLink)}`;
@@ -430,26 +453,87 @@ export default function GuestSelfEntryModal({
                   ລູກຄ້າຈະເຫັນໜ້າຟອມປ້ອນຊື່, ເບີໂທ ແລະ ຮັບ QR ໂອນເງິນໃນມືຖືຂອງຕົນເອງທັນທີ
                 </div>
 
-                {allRooms.length > 1 && (
-                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${!useAllRooms ? 'btn-success' : 'btn-secondary'}`}
-                      style={{ fontSize: '0.78rem', padding: '5px 12px', fontWeight: !useAllRooms ? 800 : 600 }}
-                      onClick={() => setUseAllRooms(false)}
-                    >
-                      🔘 ຫ້ອງດຽວ: ຫ້ອງ {room?.number}
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${useAllRooms ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ fontSize: '0.78rem', padding: '5px 12px', fontWeight: useAllRooms ? 800 : 600 }}
-                      onClick={() => setUseAllRooms(true)}
-                    >
-                      👥 ທຸກຫ້ອງທີ່ເລືອກ ({allRooms.map(r => r.number).join(', ')})
-                    </button>
+                {/* Room Selector Card */}
+                <div style={{
+                  background: '#f8fafc',
+                  border: '1.5px solid #cbd5e1',
+                  borderRadius: '12px',
+                  padding: '10px 14px',
+                  marginBottom: '14px',
+                  textAlign: 'left',
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#183D2D' }}>
+                      🏨 ຫ້ອງທີ່ຈະສ້າງ QR: <span style={{ color: '#1d4ed8', background: '#dbeafe', padding: '2px 8px', borderRadius: '6px' }}>
+                        {activeRooms.map(r => r.number).join(', ')}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>ປ່ຽນຫ້ອງອື່ນ:</span>
+                      <select
+                        style={{
+                          fontSize: '0.78rem',
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          border: '1.5px solid #94a3b8',
+                          background: '#fff',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                        value={currentRoom?.id || currentRoom?.number || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const found = sortedHotelRooms.find(r => String(r.id) === val || String(r.number) === val);
+                          if (found) handleSelectSpecificRoom(found);
+                        }}
+                      >
+                        {sortedHotelRooms.map(r => (
+                          <option key={r.id} value={r.id}>
+                            ຫ້ອງ {r.number} ({ROOM_TYPES[r.type]?.name || r.type})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                )}
+
+                  {/* Room Quick Pills */}
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {allRooms && allRooms.length > 1 ? (
+                      <>
+                        {allRooms.map(r => {
+                          const isCurrent = selectedScope === 'single' && (currentRoom?.id === r.id || currentRoom?.number === r.number);
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              className={`btn btn-sm ${isCurrent ? 'btn-success' : 'btn-secondary'}`}
+                              style={{ fontSize: '0.76rem', padding: '4px 10px', fontWeight: isCurrent ? 800 : 600 }}
+                              onClick={() => handleSelectSpecificRoom(r)}
+                            >
+                              {isCurrent ? '🔘' : '⚪'} ຫ້ອງດຽວ: {r.number}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${selectedScope === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ fontSize: '0.76rem', padding: '4px 10px', fontWeight: selectedScope === 'all' ? 800 : 600 }}
+                          onClick={() => {
+                            setSelectedScope('all');
+                            setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
+                          }}
+                        >
+                          👥 ທຸກຫ້ອງທີ່ເລືອກ ({allRooms.map(r => r.number).join(', ')})
+                        </button>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                        ລາຄາຫ້ອງ: <strong style={{ color: '#15803d' }}>{formatCurrency(currentRoom?.price || room?.price || 0)} / ຄືນ</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 <div style={{
                   display: 'inline-block',
