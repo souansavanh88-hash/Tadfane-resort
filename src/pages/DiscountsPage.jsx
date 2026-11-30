@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useToast } from '../components/ToastProvider';
 import { formatCurrency, formatDate, todayStr } from '../data/initialData';
-import PrintDiscountVoucher from '../components/PrintDiscountVoucher';
+import PrintDiscountVoucher, { printVoucherDirectly, openPrintWindow } from '../components/PrintDiscountVoucher';
 
 const CATEGORIES = [
   { id: 'zipline', label: '🎟️ ສ່ວນຫຼຸດກິດຈະກຳ Zipline / ສະລິງ', short: 'ກິດຈະກຳ Zipline', defaultDesc: 'ສ່ວນຫຼຸດພິເສດກິດຈະກຳ Zipline ສຳລັບແຂກທີ່ພັກຢູ່ຣີສອດ' },
@@ -103,16 +103,16 @@ export default function DiscountsPage() {
     if (andPrint) {
       setPrintingVoucher(newVoucher);
       setTimeout(() => {
-        window.print();
-      }, 350);
+        printVoucherDirectly(newVoucher, hotelInfo);
+      }, 250);
     }
   };
 
   const handlePrint = (v) => {
     setPrintingVoucher(v);
     setTimeout(() => {
-      window.print();
-    }, 350);
+      printVoucherDirectly(v, hotelInfo);
+    }, 250);
   };
 
   const handleRedeem = (voucher) => {
@@ -565,18 +565,29 @@ export default function DiscountsPage() {
                 onClose={() => setPrintingVoucher(null)}
               />
             </div>
-            <div className="modal-footer no-print" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', padding: '12px 16px', borderTop: '1px solid var(--border)' }}>
+            <div className="modal-footer no-print" style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-secondary" onClick={() => setPrintingVoucher(null)}>
                 ✅ ປິດ
               </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                style={{ fontWeight: 800, padding: '10px 24px', fontSize: '1rem' }}
-                onClick={() => window.print()}
-              >
-                🖨️ ສັ່ງພິມບິນ / Print
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '10px 14px', fontSize: '0.85rem' }}
+                  onClick={() => openPrintWindow(printingVoucher, hotelInfo)}
+                  title="ເປີດໜ້າຕ່າງພິມໃໝ່ແຍກຕ່າງຫາກ (ຖ້າ Safari ບໍ່ສະແດງໜ້າພິມ)"
+                >
+                  📄 ເປີດໜ້າພິມ
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  style={{ fontWeight: 800, padding: '10px 24px', fontSize: '1rem' }}
+                  onClick={() => printVoucherDirectly(printingVoucher, hotelInfo)}
+                >
+                  🖨️ ສັ່ງພິມບິນ / Print
+                </button>
+              </div>
             </div>
           </div>
         </div>

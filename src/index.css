@@ -608,13 +608,20 @@ ul { list-style: none; }
   body:has(.shift-printable) .sidebar,
   body:has(.shift-printable) .topbar,
   body:has(.shift-printable) .page-container > *:not(:has(.shift-printable)),
+  body:has(.voucher-printable) .sidebar,
+  body:has(.voucher-printable) .topbar,
+  body:has(.voucher-printable) .page-container > *:not(:has(.voucher-printable)),
   .modal-overlay:has(.shift-printable) .modal-header,
   .modal-overlay:has(.shift-printable) .modal-footer,
-  .modal-overlay:has(.shift-printable) .modal-close {
+  .modal-overlay:has(.shift-printable) .modal-close,
+  .modal-overlay:has(.voucher-printable) .modal-header,
+  .modal-overlay:has(.voucher-printable) .modal-footer,
+  .modal-overlay:has(.voucher-printable) .modal-close {
     display: none !important;
   }
 
-  .modal-overlay:has(.shift-printable) {
+  .modal-overlay:has(.shift-printable),
+  .modal-overlay:has(.voucher-printable) {
     position: static !important;
     background: transparent !important;
     padding: 0 !important;
@@ -623,7 +630,9 @@ ul { list-style: none; }
   }
 
   .modal-overlay:has(.shift-printable) .modal,
-  .modal-overlay:has(.shift-printable) .modal-body {
+  .modal-overlay:has(.shift-printable) .modal-body,
+  .modal-overlay:has(.voucher-printable) .modal,
+  .modal-overlay:has(.voucher-printable) .modal-body {
     max-height: none !important;
     height: auto !important;
     overflow: visible !important;
@@ -705,7 +714,7 @@ ul { list-style: none; }
     color: #000 !important;
   }
 
-  .receipt-printable {
+  .receipt-printable:not(.voucher-printable) {
     display: block !important;
     position: absolute !important;
     top: 0 !important;
@@ -714,6 +723,22 @@ ul { list-style: none; }
     background: white !important;
     color: black !important;
     padding: 20px !important;
+  }
+
+  .voucher-printable {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 400px !important;
+    margin: 0 auto !important;
+    padding: 16px !important;
+    background: white !important;
+    color: black !important;
+    border: 1px dashed #059669 !important;
+    box-shadow: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   .no-print {
