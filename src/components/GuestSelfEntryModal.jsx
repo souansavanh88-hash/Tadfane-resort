@@ -20,7 +20,7 @@ export default function GuestSelfEntryModal({
 
   const [activeTab, setActiveTab] = useState('qr'); // 'qr' (default for customer scan) | 'tablet'
   const [currentRoom, setCurrentRoom] = useState(room);
-  const [selectedScope, setSelectedScope] = useState('single'); // 'single' | 'all'
+  const [selectedScope, setSelectedScope] = useState(() => (allRooms && allRooms.length > 1 ? 'all' : 'single'));
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completedBooking, setCompletedBooking] = useState(null);
@@ -34,9 +34,9 @@ export default function GuestSelfEntryModal({
   useEffect(() => {
     if (room) {
       setCurrentRoom(room);
-      setSelectedScope('single');
+      setSelectedScope(allRooms && allRooms.length > 1 ? 'all' : 'single');
     }
-  }, [room?.id, room?.number]);
+  }, [room?.id, room?.number, allRooms?.length]);
 
   const activeRooms = useMemo(() => {
     if (selectedScope === 'all' && allRooms && allRooms.length > 1) {
@@ -72,10 +72,17 @@ export default function GuestSelfEntryModal({
   const guestLink = useMemo(() => {
     if (typeof window === 'undefined') return '';
     const base = window.location.origin;
-    const rId = (selectedScope === 'all' && activeRooms.length > 0 ? (activeRooms[0].number || activeRooms[0].id) : (currentRoom?.number || currentRoom?.id || room?.number || room?.id || ''));
-    const rIds = (activeRooms.length > 1 ? activeRooms.map(r => r.number || r.id).join(',') : rId);
-    const rPrice = currentRoom?.price || room?.price || 630000;
-    const rType = currentRoom?.type || room?.type || 'standard';
+    const isAll = selectedScope === 'all' && activeRooms.length > 1;
+    const rId = isAll
+      ? (activeRooms[0]?.number || activeRooms[0]?.id || '')
+      : (currentRoom?.number || currentRoom?.id || room?.number || room?.id || '');
+    const rIds = isAll
+      ? activeRooms.map(r => r.number || r.id).join(',')
+      : (currentRoom?.number || currentRoom?.id || rId);
+    const rPrice = isAll
+      ? activeRooms.reduce((s, r) => s + Number(r.price || 0), 0)
+      : (currentRoom?.price || room?.price || 630000);
+    const rType = isAll ? 'group' : (currentRoom?.type || room?.type || 'standard');
     return `${base}/?guestBook=1&roomId=${encodeURIComponent(rId)}&roomIds=${encodeURIComponent(rIds)}&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}&price=${encodeURIComponent(rPrice)}&type=${encodeURIComponent(rType)}&sid=${sessionToken}&new=1`;
   }, [currentRoom, room, activeRooms, selectedScope, checkIn, checkOut, sessionToken]);
 
@@ -503,6 +510,24 @@ export default function GuestSelfEntryModal({
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                     {allRooms && allRooms.length > 1 ? (
                       <>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${selectedScope === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{
+                            fontSize: '0.78rem',
+                            padding: '5px 12px',
+                            fontWeight: selectedScope === 'all' ? 800 : 600,
+                            background: selectedScope === 'all' ? '#183D2D' : '#f1f5f9',
+                            color: selectedScope === 'all' ? '#fff' : '#334155',
+                            border: selectedScope === 'all' ? '1.5px solid #183D2D' : '1px solid #cbd5e1',
+                          }}
+                          onClick={() => {
+                            setSelectedScope('all');
+                            setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
+                          }}
+                        >
+                          👥 ທຸກຫ້ອງທີ່ເລືອກ ({allRooms.map(r => r.number).join(', ')})
+                        </button>
                         {allRooms.map(r => {
                           const isCurrent = selectedScope === 'single' && (currentRoom?.id === r.id || currentRoom?.number === r.number);
                           return (
@@ -513,21 +538,10 @@ export default function GuestSelfEntryModal({
                               style={{ fontSize: '0.76rem', padding: '4px 10px', fontWeight: isCurrent ? 800 : 600 }}
                               onClick={() => handleSelectSpecificRoom(r)}
                             >
-                              {isCurrent ? '🔘' : '⚪'} ຫ້ອງດຽວ: {r.number}
+                              {isCurrent ? '🔘' : '⚪'} ສະເພາະຫ້ອງ: {r.number}
                             </button>
                           );
                         })}
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${selectedScope === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-                          style={{ fontSize: '0.76rem', padding: '4px 10px', fontWeight: selectedScope === 'all' ? 800 : 600 }}
-                          onClick={() => {
-                            setSelectedScope('all');
-                            setSessionToken(Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase());
-                          }}
-                        >
-                          👥 ທຸກຫ້ອງທີ່ເລືອກ ({allRooms.map(r => r.number).join(', ')})
-                        </button>
                       </>
                     ) : (
                       <div style={{ fontSize: '0.74rem', color: '#64748b' }}>

@@ -732,6 +732,7 @@ export default function BookingPage({ navigate }) {
         <CheckInRegistrationModal
           booking={bookings.find(item => item.id === regTarget.booking?.id) || regTarget.booking}
           room={regTarget.room}
+          allRooms={regTarget.allRooms || (regTarget.booking?.groupId ? bookings.filter(b => b.groupId === regTarget.booking.groupId).map(b => rooms.find(r => r.id === b.roomId) || { id: b.roomId, number: b.roomNumber, type: b.roomType, price: b.roomPrice }) : [])}
           onClose={() => setRegTarget(null)}
           onBack={() => setRegTarget(null)}
         />

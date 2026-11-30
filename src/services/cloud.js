@@ -495,6 +495,12 @@ export async function submitGuestBooking(body) {
     checkedOutAt: null,
     extraCharges: [],
     payments: [],
+    ...(body.groupId ? {
+      groupId: body.groupId,
+      groupRooms: Array.isArray(body.groupRooms) ? body.groupRooms : [],
+      groupTotalAmount: Number(body.groupTotalAmount) || price.total,
+      groupRemainingAmount: Number(body.groupRemainingAmount) || price.total,
+    } : {}),
   };
   if (price.hasAdjustment) {
     base.nightlyRates = price.nightly.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null }));

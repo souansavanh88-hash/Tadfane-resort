@@ -42,14 +42,23 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
   }, [roomId, paramType, paramPrice]);
 
   const selectedRooms = useMemo(() => {
-    const ids = roomIdsParam.split(',').map(s => s.trim()).filter(Boolean);
-    const list = ids.map(id => findRoom(id)).filter(Boolean);
-    if (list.length > 0) return list;
+    const raw = roomIdsParam || roomId || '';
+    const ids = raw.split(',').map(s => s.trim()).filter(Boolean);
     if (ids.length > 0) {
-      return ids.map(id => ({ id, number: id, type: paramType, price: paramPrice, capacity: 2 }));
+      return ids.map(id => {
+        const found = findRoom(id);
+        if (found) return found;
+        return {
+          id,
+          number: id,
+          type: paramType,
+          price: Math.round(paramPrice / Math.max(1, ids.length)) || 630000,
+          capacity: 2,
+        };
+      });
     }
     return fallbackRoom ? [fallbackRoom] : [];
-  }, [rooms, roomIdsParam, fallbackRoom, paramType, paramPrice]);
+  }, [rooms, roomIdsParam, roomId, fallbackRoom, paramType, paramPrice]);
 
   // Optional manual override when guest taps "➕ ຈອງຫ້ອງຕໍ່ໄປ"
   const [overrideRoom, setOverrideRoom] = useState(null);
@@ -210,27 +219,58 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
 
     setSubmitting(true);
     try {
-      const res = await submitOnlineBooking({
-        roomId: targetRoom.id,
-        checkIn: initialCheckIn,
-        checkOut: initialCheckOut,
-        guestName: form.guestName.trim(),
-        guestPhone: form.guestPhone.trim(),
-        guestNationality: form.guestNationality,
-        passportNo: form.passportNo.trim().toUpperCase(),
-        notes: form.notes.trim(),
-        guestCount: 2,
-        paymentMethod: 'transfer',
-      });
+      const isMulti = selectedRooms.length > 1 && !overrideRoom;
+      const roomsToBook = isMulti ? selectedRooms : [targetRoom];
+      const groupId = isMulti ? `GRP-${Date.now().toString(36).toUpperCase()}` : null;
+      const groupRoomsMeta = isMulti ? roomsToBook.map(r => ({
+        roomId: r.id,
+        number: r.number,
+        type: r.type,
+        price: r.price,
+        subtotal: Number(r.price || 0) * nights,
+      })) : null;
+
+      let primaryRes = null;
+      for (const rm of roomsToBook) {
+        const res = await submitOnlineBooking({
+          roomId: rm.id,
+          checkIn: initialCheckIn,
+          checkOut: initialCheckOut,
+          guestName: form.guestName.trim(),
+          guestPhone: form.guestPhone.trim(),
+          guestNationality: form.guestNationality,
+          passportNo: form.passportNo.trim().toUpperCase(),
+          notes: form.notes.trim(),
+          guestCount: 2,
+          paymentMethod: 'transfer',
+          ...(isMulti ? {
+            groupId,
+            groupRooms: groupRoomsMeta,
+            groupTotalAmount: totalAmount,
+            groupRemainingAmount: totalAmount,
+          } : {}),
+        });
+        if (!primaryRes) primaryRes = res;
+      }
+
+      const finalCompleted = {
+        ...(primaryRes || {}),
+        ...(isMulti ? {
+          groupId,
+          groupRooms: groupRoomsMeta,
+          groupTotalAmount: totalAmount,
+          groupRemainingAmount: totalAmount,
+        } : {}),
+      };
 
       // Save to localStorage under this room's specific key
       try {
-        localStorage.setItem(storageKey, JSON.stringify({ booking: res, form }));
+        localStorage.setItem(storageKey, JSON.stringify({ booking: finalCompleted, form }));
       } catch (err) {
         console.warn('Failed to save booking to localStorage', err);
       }
 
-      setCompletedBooking(res);
+      setCompletedBooking(finalCompleted);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       alert(`ຂໍອະໄພ: ${err.message || 'ເກີດຂໍ້ຜິດພາດໃນການຈອງ'}`);
@@ -241,10 +281,14 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
 
   const handleNotifyWhatsApp = (bk = liveBooking) => {
     const wa = (hotelInfo?.whatsapp || '8562099999999').replace(/[^0-9]/g, '');
-    const rmNum = targetRoom?.number || '';
+    const rmNum = bk?.groupRooms?.length > 1
+      ? `${bk.groupRooms.map(g => g.number).join(', ')} (${bk.groupRooms.length} ຫ້ອງ)`
+      : (selectedRooms.length > 1 && !overrideRoom
+          ? `${selectedRooms.map(r => r.number).join(', ')} (${selectedRooms.length} ຫ້ອງ)`
+          : (targetRoom?.number || ''));
     const gName = bk?.guestName || form.guestName;
     const bkId = bk?.id || '';
-    const amt = formatCurrency(bk?.totalAmount || totalAmount);
+    const amt = formatCurrency(bk?.groupTotalAmount || bk?.totalAmount || totalAmount);
     const msg = `ສະບາຍດີ! ຂ້າພະເຈົ້າໄດ້ຈອງຫ້ອງພັກຜ່ານລະບົບອອນລາຍ:\n- ລະຫັດການຈອງ: ${bkId}\n- ຫ້ອງ: ${rmNum}\n- ຊື່: ${gName}\n- ວັນທີ: ${formatDate(initialCheckIn)} ຫາ ${formatDate(initialCheckOut)}\n- ຍອດໂອນ: ${amt}\n(ພ້ອມແນບຫຼັກຖານການໂອນເງິນ)`;
     window.open(`https://api.whatsapp.com/send?phone=${wa}&text=${encodeURIComponent(msg)}`, '_blank');
   };
@@ -395,13 +439,19 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
               lineHeight: 1.6,
               marginBottom: '18px',
             }}>
-              <div>🏨 <strong>ຫ້ອງພັກ:</strong> ຫ້ອງ {targetRoom?.number} ({ROOM_TYPES[targetRoom?.type] || targetRoom?.type})</div>
+              <div>
+                🏨 <strong>ຫ້ອງພັກ:</strong> {liveBooking?.groupRooms?.length > 1
+                  ? `ຫ້ອງ ${liveBooking.groupRooms.map(g => g.number).join(', ')} (${liveBooking.groupRooms.length} ຫ້ອງ)`
+                  : (selectedRooms.length > 1 && !overrideRoom
+                      ? `ຫ້ອງ ${selectedRooms.map(r => r.number).join(', ')} (${selectedRooms.length} ຫ້ອງ)`
+                      : `ຫ້ອງ ${targetRoom?.number} (${ROOM_TYPES[targetRoom?.type] || targetRoom?.type})`)}
+              </div>
               <div>📅 <strong>ວັນເຂົ້າພັກ:</strong> {formatDate(initialCheckIn)} ຫາ {formatDate(initialCheckOut)} ({nights} ຄືນ)</div>
               <div>👤 <strong>ຊື່ຜູ້ຈອງ:</strong> {liveBooking.guestName || form.guestName} ({liveBooking.guestPhone || form.guestPhone})</div>
               <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: '6px', marginTop: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 700 }}>ຍອດເງິນທີ່ຕ້ອງຊຳລະ:</span>
                 <span style={{ fontSize: '1.15rem', fontWeight: 800, color: '#15803d' }}>
-                  {formatCurrency(liveBooking.totalAmount || totalAmount)}
+                  {formatCurrency(liveBooking.groupTotalAmount || liveBooking.totalAmount || totalAmount)}
                 </span>
               </div>
             </div>
@@ -804,10 +854,14 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
             }}>
               <div>
                 <div style={{ fontWeight: 900, color: '#166534', fontSize: '1.05rem' }}>
-                  🏨 ຫ້ອງ: {selectedRooms.length > 1 && !overrideRoom ? selectedRooms.map(r => r.number).join(', ') : targetRoom?.number}
+                  🏨 ຫ້ອງ: {selectedRooms.length > 1 && !overrideRoom
+                    ? `${selectedRooms.map(r => r.number).join(', ')} (${selectedRooms.length} ຫ້ອງ)`
+                    : targetRoom?.number}
                 </div>
                 <div style={{ fontSize: '0.78rem', color: '#15803d', marginTop: '2px' }}>
-                  {ROOM_TYPES[targetRoom?.type] || targetRoom?.type} · {formatDate(initialCheckIn)} ຫາ {formatDate(initialCheckOut)} ({nights} ຄືນ)
+                  {selectedRooms.length > 1 && !overrideRoom
+                    ? `ຈອງແບບກຸ່ມ ${selectedRooms.length} ຫ້ອງ`
+                    : (ROOM_TYPES[targetRoom?.type] || targetRoom?.type)} · {formatDate(initialCheckIn)} ຫາ {formatDate(initialCheckOut)} ({nights} ຄືນ)
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}>

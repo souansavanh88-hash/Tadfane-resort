@@ -287,6 +287,7 @@ export default function BookingForm({
         <CheckInRegistrationModal
           booking={completedReceipt.booking}
           room={completedReceipt.room}
+          allRooms={allSelectedRooms}
           onBack={() => setShowRegForm(false)}
           onClose={onClose}
           onCompleted={(updatedBooking) => {

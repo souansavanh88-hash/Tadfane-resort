@@ -310,6 +310,7 @@ function compressImageFile(file, maxSize = 900, quality = 0.7) {
 export default function CheckInRegistrationModal({
   booking = null,
   room = null,
+  allRooms = [],
   initialPayAmount,
   initialPayMethod,
   onClose,
@@ -336,7 +337,7 @@ export default function CheckInRegistrationModal({
   const [receiptState, setReceiptState] = useState(null);
   const fileInputRef = useRef(null);
 
-  const defaultRoomId = booking?.roomId || room?.id || rooms.find(r => isRoomAvailableForDates(r.id, today, addDays(today, 1)))?.id || '';
+  const defaultRoomId = booking?.roomId || room?.id || (allRooms.length > 0 ? allRooms[0].id : '') || rooms.find(r => isRoomAvailableForDates(r.id, today, addDays(today, 1)))?.id || '';
 
   const [form, setForm] = useState(() => {
     const pax = Number(booking?.guestCount || 1);
@@ -384,7 +385,37 @@ export default function CheckInRegistrationModal({
     ? quote.nights
     : (booking?.nights || 1);
 
-  const groupRooms = booking?.groupRooms?.length > 1 ? booking.groupRooms : null;
+  const groupSiblings = useMemo(() => {
+    if (!booking?.groupId || !bookings || bookings.length === 0) return [booking].filter(Boolean);
+    return bookings.filter(b => b.groupId === booking.groupId && b.status !== 'cancelled');
+  }, [booking?.groupId, bookings, booking]);
+
+  const groupRooms = useMemo(() => {
+    if (booking?.groupRooms && Array.isArray(booking.groupRooms) && booking.groupRooms.length > 1) {
+      return booking.groupRooms;
+    }
+    if (allRooms && Array.isArray(allRooms) && allRooms.length > 1) {
+      return allRooms.map(r => ({
+        roomId: r.id,
+        number: r.number,
+        type: r.type,
+        price: r.price,
+      }));
+    }
+    if (groupSiblings.length > 1) {
+      return groupSiblings.map(b => {
+        const rm = rooms.find(r => r.id === b.roomId || String(r.number).toLowerCase() === String(b.roomNumber).toLowerCase());
+        return {
+          roomId: b.roomId,
+          number: rm?.number || b.roomNumber || b.roomId,
+          type: rm?.type || b.roomType || 'standard',
+          price: b.roomPrice || rm?.price || 0,
+        };
+      });
+    }
+    return null;
+  }, [booking?.groupRooms, allRooms, groupSiblings, rooms]);
+
   const roomNumbersDisplay = groupRooms
     ? `${groupRooms.map(g => g.number).join(', ')} (${groupRooms.length} ຫ້ອງ)`
     : (activeRoom?.number || booking?.roomId || '-');
@@ -392,13 +423,24 @@ export default function CheckInRegistrationModal({
   const unitPrice = groupRooms
     ? groupRooms.reduce((s, g) => s + Number(g.price || 0), 0)
     : (booking?.roomPrice ?? activeRoom?.price ?? 0);
+
   const computedTotal = groupRooms
-    ? Number(booking?.groupTotalAmount ?? (unitPrice * nights))
+    ? Number(
+        booking?.groupTotalAmount ||
+        (groupSiblings.length > 1
+          ? groupSiblings.reduce((sum, b) => sum + Number(b.totalAmount || 0), 0)
+          : (unitPrice * nights))
+      )
     : (booking ? Number(booking.totalAmount || 0) : quote.total);
 
-  const depositPaid = groupRooms && booking?.groupPaidAmount !== undefined
-    ? Number(booking.groupPaidAmount)
+  const depositPaid = groupRooms
+    ? Number(
+        booking?.groupPaidAmount !== undefined
+          ? booking.groupPaidAmount
+          : groupSiblings.reduce((sum, b) => sum + Number(b.deposit || 0), 0)
+      )
     : Number(booking?.deposit || 0);
+
   const priorRemainingPaid = Number(booking?.remainingPaid || 0);
   const defaultCollectNow = isWalkInNew
     ? computedTotal
@@ -490,15 +532,17 @@ export default function CheckInRegistrationModal({
     if (booking) {
       return {
         ...booking,
+        ...(groupRooms ? { groupRooms, groupTotalAmount: computedTotal } : {}),
+        roomNumber: roomNumbersDisplay,
         ...buildRegistrationPatch(),
       };
     }
     return {
       id: form.bookingNo || `BK-${today.replace(/-/g, '').slice(2)}-${Math.floor(1000 + Math.random() * 9000)}`,
       roomId: form.roomId,
-      roomNumber: activeRoom?.number || '-',
-      roomType: activeRoom?.type || 'standard',
-      roomPrice: activeRoom?.price || 0,
+      roomNumber: roomNumbersDisplay,
+      roomType: roomTypeText,
+      roomPrice: unitPrice,
       checkIn: form.checkIn,
       checkOut: form.checkOut,
       nights,
@@ -509,9 +553,10 @@ export default function CheckInRegistrationModal({
       bookingChannel: 'walkin',
       status: 'booked',
       bookedByStaff: currentUser?.name || 'admin',
+      ...(groupRooms ? { groupRooms, groupTotalAmount: computedTotal } : {}),
       ...buildRegistrationPatch(),
     };
-  }, [booking, form, activeRoom, nights, computedTotal, collectAmount, currentUser, today]);
+  }, [booking, form, groupRooms, roomNumbersDisplay, roomTypeText, unitPrice, nights, computedTotal, collectAmount, currentUser, today]);
 
   const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -558,29 +603,66 @@ export default function CheckInRegistrationModal({
       }
       const accountingMethod = mapPayMethodForAccounting(form.regPayMethod);
       const paidNow = Number(collectAmount || 0);
-      const created = createBooking({
-        ...patch,
-        roomId: form.roomId,
-        checkIn: form.checkIn,
-        checkOut: form.checkOut,
-        nights,
-        roomPrice: activeRoom?.price || 0,
-        discount: 0,
-        totalAmount: computedTotal,
-        deposit: paidNow,
-        remainingAmount: Math.max(0, computedTotal - paidNow),
-        paymentMethod: accountingMethod,
-        bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
-        bookingChannel: 'walkin',
-        isDirectCheckIn: true,
-        status: 'checked_in',
-      });
-      toast(`✅ Check-in & ລົງທະບຽນຫ້ອງ ${activeRoom?.number} ສຳເລັດ!`, 'success');
+      const isMulti = groupRooms && groupRooms.length > 1;
+      const groupId = isMulti ? `GRP-${Date.now().toString().slice(-6)}` : null;
+      let primaryCreated = null;
+
+      if (isMulti) {
+        groupRooms.forEach((g, idx) => {
+          const rmObj = rooms.find(r => r.id === g.roomId) || activeRoom;
+          const rmPrice = Number(g.price || rmObj?.price || 0);
+          const rmTotal = rmPrice * nights;
+          const rmPaid = idx === 0 ? paidNow : 0;
+          const b = createBooking({
+            ...patch,
+            roomId: g.roomId,
+            checkIn: form.checkIn,
+            checkOut: form.checkOut,
+            nights,
+            roomPrice: rmPrice,
+            discount: 0,
+            totalAmount: rmTotal,
+            deposit: rmPaid,
+            remainingAmount: Math.max(0, rmTotal - rmPaid),
+            paymentMethod: accountingMethod,
+            bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
+            bookingChannel: 'walkin',
+            isDirectCheckIn: true,
+            status: 'checked_in',
+            groupId,
+            groupRooms,
+            groupTotalAmount: computedTotal,
+            groupPaidAmount: paidNow,
+            groupRemainingAmount: Math.max(0, computedTotal - paidNow),
+          });
+          if (idx === 0) primaryCreated = b;
+        });
+      } else {
+        primaryCreated = createBooking({
+          ...patch,
+          roomId: form.roomId,
+          checkIn: form.checkIn,
+          checkOut: form.checkOut,
+          nights,
+          roomPrice: activeRoom?.price || 0,
+          discount: 0,
+          totalAmount: computedTotal,
+          deposit: paidNow,
+          remainingAmount: Math.max(0, computedTotal - paidNow),
+          paymentMethod: accountingMethod,
+          bookedByStaff: currentUser?.name || 'ພະນັກງານຕ້ອນຮັບ',
+          bookingChannel: 'walkin',
+          isDirectCheckIn: true,
+          status: 'checked_in',
+        });
+      }
+
+      toast(`✅ Check-in & ລົງທະບຽນຫ້ອງ ${roomNumbersDisplay} ສຳເລັດ!`, 'success');
       if (onCompleted) {
-        onCompleted(created);
+        onCompleted(primaryCreated);
       } else {
         setReceiptState({
-          booking: created,
+          booking: primaryCreated,
           room: activeRoom,
           type: 'checkin',
           paidAmount: paidNow,

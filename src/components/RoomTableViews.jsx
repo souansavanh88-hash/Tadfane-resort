@@ -1815,31 +1815,28 @@ export function DailyLedgerSheet({
                               type="button"
                               className="btn btn-sm"
                               style={{
-                                background: selectedRoomIdsForMulti.includes(room.id) ? '#dcfce7' : '#f0fdf4',
-                                color: '#15803d',
+                                background: selectedRoomIdsForMulti.includes(room.id) ? '#dcfce7' : '#ffffff',
+                                color: selectedRoomIdsForMulti.includes(room.id) ? '#15803d' : '#166534',
                                 border: selectedRoomIdsForMulti.includes(room.id) ? '1.5px solid #16a34a' : '1px solid #86efac',
-                                padding: '2px 7px',
-                                fontSize: '0.72rem',
-                                fontWeight: 700,
+                                padding: '3px 8px',
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '2px',
+                                gap: '3px',
+                                cursor: 'pointer',
+                                boxShadow: selectedRoomIdsForMulti.includes(room.id) ? '0 1px 4px rgba(22, 163, 74, 0.25)' : 'none',
                               }}
                               onClick={() => {
-                                const next = selectedRoomIdsForMulti.includes(room.id)
-                                  ? selectedRoomIdsForMulti
-                                  : [...selectedRoomIdsForMulti, room.id];
-                                setSelectedRoomIdsForMulti(next);
-                                const pickedRooms = next.map(id => rooms.find(r => r.id === id)).filter(Boolean);
-                                if (onOpenMultiBooking) {
-                                  onOpenMultiBooking(activeDate, pickedRooms);
-                                } else if (onOpenRoom) {
-                                  onOpenRoom(room, 'booking', activeDate);
-                                }
+                                setSelectedRoomIdsForMulti(prev =>
+                                  prev.includes(room.id)
+                                    ? prev.filter(id => id !== room.id)
+                                    : [...prev, room.id]
+                                );
                               }}
-                              title="ຈອງຫຼາຍຫ້ອງພ້ອມກັນ (Group Booking)"
+                              title={selectedRoomIdsForMulti.includes(room.id) ? 'ຄລິກເພື່ອຍົກເລີກການເລືອກຫ້ອງນີ້' : 'ຄລິກເລືອກຫ້ອງນີ້ເພື່ອຈອງຫຼາຍຫ້ອງພ້ອມກັນ (Group)'}
                             >
-                              🏨 +ຫຼາຍຫ້ອງ
+                              {selectedRoomIdsForMulti.includes(room.id) ? '✅ ເລືອກແລ້ວ' : '🏨 +ຫຼາຍຫ້ອງ'}
                             </button>
                           </div>
                         )}
