@@ -541,8 +541,9 @@ export function HotelProvider({ children }) {
     };
     setActivitySales(prev => [newSale, ...prev]);
     if (saleData.chargeToBookingId) {
+      const discNote = Number(saleData.discount) > 0 ? ` (ຫຼຸດ -${Number(saleData.discount).toLocaleString('en-US')} ₭)` : '';
       addExtraChargeToBooking(saleData.chargeToBookingId, {
-        desc: `ກິດຈະກຳ: ${saleData.activityLabel} (${saleData.quantity} ປີ້)`,
+        desc: `ກິດຈະກຳ: ${saleData.activityLabel} (${saleData.quantity} ປີ້)${discNote}`,
         amount: saleData.totalAmount,
         activitySaleId: newSale.id,
       });

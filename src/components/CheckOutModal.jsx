@@ -2,14 +2,18 @@ import { useState } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useToast } from './ToastProvider';
 import { formatCurrency, formatDate } from '../data/initialData';
+import PrintReceipt from './PrintReceipt';
 
 export default function CheckOutModal({ booking, room, onClose, onBack }) {
-  const { checkOut, getPaidTotal } = useHotel();
+  const { checkOut, updateBooking, getPaidTotal } = useHotel();
   const { toast } = useToast();
   const [extras, setExtras] = useState(
     booking?.extraCharges?.length ? booking.extraCharges.map(e => ({ ...e })) : [{ desc: '', amount: 0 }]
   );
   const [payMethod, setPayMethod] = useState('cash');
+  const [discount, setDiscount] = useState(booking?.discount || 0);
+  const [checkedOutSuccess, setCheckedOutSuccess] = useState(false);
+  const [checkedOutData, setCheckedOutData] = useState(null);
 
   if (!booking) {
     return (
@@ -30,7 +34,15 @@ export default function CheckOutModal({ booking, room, onClose, onBack }) {
   const validExtras = extras.filter(e => e.desc && Number(e.amount) > 0);
   const extraTotal = validExtras.reduce((sum, e) => sum + Number(e.amount), 0);
   const alreadyPaid = getPaidTotal ? getPaidTotal(booking) : ((booking.deposit || 0) + (booking.remainingPaid || 0));
-  const finalTotal = (booking.totalAmount || 0) + extraTotal;
+
+  const nights = booking?.nights || 1;
+  const groupRooms = booking?.groupRooms;
+  const baseRoomTotal = groupRooms
+    ? groupRooms.reduce((sum, g) => sum + (Number(g.price || 0) * nights), 0)
+    : (Number(booking?.unitPrice || 0) * nights);
+
+  const totalDiscount = Math.max(0, Number(discount || 0));
+  const finalTotal = Math.max(0, baseRoomTotal + extraTotal - totalDiscount);
   const finalRemaining = Math.max(0, finalTotal - alreadyPaid);
 
   const addExtra = () => setExtras(p => [...p, { desc: '', amount: 0 }]);
@@ -43,10 +55,54 @@ export default function CheckOutModal({ booking, room, onClose, onBack }) {
       paymentMethod: payMethod,
       paymentAmount: finalRemaining,
     };
+    if (totalDiscount !== (booking.discount || 0)) {
+      updateBooking(booking.id, { discount: totalDiscount, totalAmount: finalTotal });
+    }
     checkOut(booking.id, validExtras, finalData);
     toast(`✅ Check-out ສຳເລັດ! ຫ້ອງ ${room?.number}`, 'success');
-    onClose();
+    setCheckedOutData({
+      ...booking,
+      discount: totalDiscount,
+      extraCharges: validExtras,
+      finalTotal,
+      finalPaymentMethod: payMethod,
+      finalPaymentAmount: finalRemaining,
+      status: 'checked_out',
+    });
+    setCheckedOutSuccess(true);
   };
+
+  if (checkedOutSuccess && checkedOutData) {
+    return (
+      <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+        <div className="modal modal-lg" style={{ maxWidth: '600px' }}>
+          <div className="modal-header">
+            <span className="modal-title">🎉 Check-out ສຳເລັດ — ຫ້ອງ {room?.number}</span>
+            <button className="modal-close" onClick={onClose}>✕</button>
+          </div>
+          <div className="modal-body" style={{ maxHeight: '75vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginBottom: '16px' }}>
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => window.print()}>
+                🖨️ ພິມໃບບິນ Check-out (Print Receipt)
+              </button>
+            </div>
+            <PrintReceipt
+              booking={checkedOutData}
+              room={room}
+              type="checkout"
+              paidAmount={checkedOutData.finalPaymentAmount}
+              payMethod={checkedOutData.finalPaymentMethod}
+            />
+          </div>
+          <div className="modal-footer">
+            <button className="btn btn-secondary" onClick={onClose}>
+              ✅ ສຳເລັດ & ປິດ
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -117,11 +173,36 @@ export default function CheckOutModal({ booking, room, onClose, onBack }) {
             ))}
           </div>
 
+          {/* Discount for staying guest */}
+          <div style={{
+            background: 'var(--bg-elevated)',
+            padding: '12px',
+            borderRadius: 'var(--radius)',
+            border: '1px solid var(--border)',
+            marginBottom: '16px'
+          }}>
+            <label className="form-label" style={{ fontWeight: 600, color: 'var(--primary-light)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              🏷️ ສ່ວນຫຼຸດ (Discount ₭):
+            </label>
+            <input
+              className="form-input"
+              type="number"
+              min="0"
+              step="5000"
+              placeholder="0"
+              value={discount}
+              onChange={e => setDiscount(e.target.value)}
+            />
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              * ໃສ່ສ່ວນຫຼຸດໃຫ້ແຂກທີ່ພັກຢູ່ ຍອດຈະຖືກຫັກລົບ ແລະ ສະແດງໃນໃບບິນ Check-out
+            </div>
+          </div>
+
           {/* Final calculation */}
           <div className="calc-box" style={{ marginBottom: '16px' }}>
             <div className="calc-row">
               <span>ຄ່າຫ້ອງ ({booking.nights} ຄືນ)</span>
-              <span style={{ fontWeight: 600 }}>{formatCurrency(booking.totalAmount)}</span>
+              <span style={{ fontWeight: 600 }}>{formatCurrency(baseRoomTotal)}</span>
             </div>
             {validExtras.map((e, i) => (
               <div key={i} className="calc-row">
@@ -133,6 +214,12 @@ export default function CheckOutModal({ booking, room, onClose, onBack }) {
               <div className="calc-row" style={{ color: 'var(--warning)' }}>
                 <span>ລວມຄ່າເສີມ</span>
                 <span>{formatCurrency(extraTotal)}</span>
+              </div>
+            )}
+            {totalDiscount > 0 && (
+              <div className="calc-row" style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                <span>ສ່ວນຫຼຸດ (Discount)</span>
+                <span>−{formatCurrency(totalDiscount)}</span>
               </div>
             )}
             <div className="calc-row calc-row-total">

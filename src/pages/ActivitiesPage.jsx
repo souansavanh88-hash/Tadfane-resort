@@ -18,6 +18,7 @@ export default function ActivitiesPage() {
     customerName: '',
     customerPhone: '',
     quantity: 1,
+    discount: '',
     paymentMethod: 'cash', // 'cash' | 'transfer' | 'qr' | 'room'
     chargeToBookingId: '',
   });
@@ -28,7 +29,9 @@ export default function ActivitiesPage() {
   const checkedInBookings = bookings.filter(b => b.status === 'checked_in');
 
   const selectedActivity = sellableActivities.find(a => a.id === form.activityId) || sellableActivities[0];
-  const totalAmount = (selectedActivity?.price || 0) * Number(form.quantity || 1);
+  const baseSubtotal = (selectedActivity?.price || 0) * Number(form.quantity || 1);
+  const discountAmount = Math.max(0, Number(form.discount || 0));
+  const totalAmount = Math.max(0, baseSubtotal - discountAmount);
 
   const handleChargeToRoomChange = (bookingId) => {
     const b = checkedInBookings.find(x => x.id === bookingId);
@@ -58,6 +61,7 @@ export default function ActivitiesPage() {
       activityLabel: selectedActivity.label,
       price: selectedActivity.price,
       quantity: Number(form.quantity),
+      discount: discountAmount,
       totalAmount,
       customerName: form.customerName,
       customerPhone: form.customerPhone,
@@ -71,6 +75,7 @@ export default function ActivitiesPage() {
       customerName: '',
       customerPhone: '',
       quantity: 1,
+      discount: '',
       paymentMethod: 'cash',
       chargeToBookingId: '',
     }));
@@ -193,20 +198,33 @@ export default function ActivitiesPage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">ຊຳລະຜ່ານ</label>
-                <select
-                  className="form-select"
-                  value={form.paymentMethod}
-                  disabled={Boolean(form.chargeToBookingId)}
-                  onChange={e => setForm(p => ({ ...p, paymentMethod: e.target.value }))}
-                >
-                  <option value="cash">💵 ເງິນສົດ</option>
-                  <option value="transfer">🏦 ໂອນເງິນ</option>
-                  <option value="qr">📱 BCEL One QR</option>
-                  <option value="card">💳 ບັດ</option>
-                  {form.chargeToBookingId && <option value="room">🏨 ລົງບິນຫ້ອງພັກ</option>}
-                </select>
+                <label className="form-label">🏷️ ສ່ວນຫຼຸດ (₭) (ຖ້າມີ)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  step="5000"
+                  placeholder="0"
+                  value={form.discount}
+                  onChange={e => setForm(p => ({ ...p, discount: e.target.value }))}
+                />
               </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">ຊຳລະຜ່ານ</label>
+              <select
+                className="form-select"
+                value={form.paymentMethod}
+                disabled={Boolean(form.chargeToBookingId)}
+                onChange={e => setForm(p => ({ ...p, paymentMethod: e.target.value }))}
+              >
+                <option value="cash">💵 ເງິນສົດ</option>
+                <option value="transfer">🏦 ໂອນເງິນ</option>
+                <option value="qr">📱 BCEL One QR</option>
+                <option value="card">💳 ບັດ</option>
+                {form.chargeToBookingId && <option value="room">🏨 ລົງບິນຫ້ອງພັກ</option>}
+              </select>
             </div>
 
             <div style={{
@@ -215,16 +233,18 @@ export default function ActivitiesPage() {
               border: '1px solid var(--border)'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                <span>ລາຄາຕໍ່ໜ່ວຍ:</span>
-                <span>{formatCurrency(selectedActivity?.price)}</span>
+                <span>ລາຄາປົກກະຕິ ({form.quantity} ປີ້):</span>
+                <span>{formatCurrency(baseSubtotal)}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '4px' }}>
-                <span>ຈຳນວນ:</span>
-                <span>{form.quantity} ປີ້</span>
-              </div>
+              {discountAmount > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--danger)', fontSize: '0.85rem', marginTop: '4px' }}>
+                  <span>ສ່ວນຫຼຸດ (Discount):</span>
+                  <span>−{formatCurrency(discountAmount)}</span>
+                </div>
+              )}
               <hr className="divider" style={{ margin: '8px 0' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.2rem' }}>
-                <span>ຍອດລວມ:</span>
+                <span>ຍອດລວມຫຼັງຫຼຸດ:</span>
                 <span style={{ color: 'var(--success)' }}>{formatCurrency(totalAmount)}</span>
               </div>
             </div>
@@ -305,6 +325,11 @@ export default function ActivitiesPage() {
                         <td>{s.quantity} ປີ້</td>
                         <td style={{ fontWeight: 600, color: isCancelled ? 'var(--text-muted)' : 'var(--accent)' }}>
                           {formatCurrency(s.totalAmount)}
+                          {s.discount > 0 && (
+                            <div style={{ fontSize: '0.68rem', color: 'var(--danger)', fontWeight: 500 }}>
+                              🏷️ ຫຼຸດ {formatCurrency(s.discount)}
+                            </div>
+                          )}
                           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                             {payLabels[s.paymentMethod] || s.paymentMethod}
                           </div>
