@@ -29,12 +29,9 @@ export default function DiscountsPage() {
   const [printingVoucher, setPrintingVoucher] = useState(null);
 
   // Form State
-  const [guestMode, setGuestMode] = useState('in_house'); // 'in_house' | 'walkin'
   const [selectedBookingId, setSelectedBookingId] = useState('');
   const [category, setCategory] = useState('zipline');
   const [customCategory, setCustomCategory] = useState('');
-  const [discountType, setDiscountType] = useState('amount'); // 'amount' | 'percent'
-  const [amount, setAmount] = useState('50000');
   const [percent, setPercent] = useState('10');
   const [roomNumber, setRoomNumber] = useState('');
   const [guestName, setGuestName] = useState('');
@@ -72,9 +69,9 @@ export default function DiscountsPage() {
   const handleSubmit = (e, andPrint = false) => {
     if (e) e.preventDefault();
 
-    const discountVal = discountType === 'percent' ? Number(percent || 0) : Number(amount || 0);
-    if (discountVal <= 0) {
-      toast('ກະລຸນາໃສ່ຈຳນວນເງິນ ຫຼື ເປີເຊັນສ່ວນຫຼຸດ', 'warning');
+    const discountVal = Number(percent || 0);
+    if (discountVal <= 0 || discountVal > 100) {
+      toast('ກະລຸນາໃສ່ເປີເຊັນສ່ວນຫຼຸດ (1 - 100%)', 'warning');
       return;
     }
 
@@ -85,9 +82,9 @@ export default function DiscountsPage() {
       guestPhone: guestPhone.trim(),
       category,
       categoryLabel: finalCategoryLabel,
-      discountType,
-      amount: discountType === 'percent' ? 0 : discountVal,
-      percentValue: discountType === 'percent' ? discountVal : null,
+      discountType: 'percent',
+      amount: 0,
+      percentValue: discountVal,
       description: notes.trim(),
       validUntil: validUntil || todayStr(),
     });
@@ -153,9 +150,12 @@ export default function DiscountsPage() {
   const totalCount = discountVouchers.length;
   const activeCount = discountVouchers.filter(v => v.status === 'active').length;
   const redeemedCount = discountVouchers.filter(v => v.status === 'redeemed').length;
-  const totalDiscountKip = discountVouchers
-    .filter(v => v.status !== 'cancelled' && v.discountType !== 'percent')
-    .reduce((sum, v) => sum + Number(v.amount || 0), 0);
+  const avgPercent = useMemo(() => {
+    const list = discountVouchers.filter(v => (v.percentValue || v.amount) > 0);
+    if (list.length === 0) return 0;
+    const sum = list.reduce((s, v) => s + Number(v.percentValue || v.amount || 0), 0);
+    return Math.round(sum / list.length);
+  }, [discountVouchers]);
 
   return (
     <div className="page-container">
@@ -189,9 +189,9 @@ export default function DiscountsPage() {
           <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#64748b', marginTop: '4px' }}>{redeemedCount} ໃບ</div>
         </div>
         <div className="card" style={{ padding: '16px', borderLeft: '4px solid #d97706' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>💰 ມູນຄ່າສ່ວນຫຼຸດລວມທີ່ອອກ</div>
-          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>
-            {formatCurrency(totalDiscountKip)}
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>📊 ສ່ວນຫຼຸດສະເລ່ຍ</div>
+          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>
+            {avgPercent > 0 ? `${avgPercent}%` : '—'}
           </div>
         </div>
       </div>
@@ -260,89 +260,75 @@ export default function DiscountsPage() {
               </div>
             )}
 
-            {/* Discount Value Section */}
+            {/* Discount Value Section (%) */}
             <div style={{
               background: 'var(--bg-elevated)',
-              padding: '14px',
+              padding: '16px',
               borderRadius: 'var(--radius)',
               border: '1px solid var(--border)',
               marginBottom: '16px'
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                 <label className="form-label" style={{ margin: 0, fontWeight: 700, color: 'var(--primary-light)' }}>
-                  💰 ມູນຄ່າສ່ວນຫຼຸດ
+                  🏷️ ເປີເຊັນສ່ວນຫຼຸດ (%)
                 </label>
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${discountType === 'amount' ? 'btn-primary' : 'btn-ghost'}`}
-                    onClick={() => setDiscountType('amount')}
-                  >
-                    ກີບ (₭)
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${discountType === 'percent' ? 'btn-primary' : 'btn-ghost'}`}
-                    onClick={() => setDiscountType('percent')}
-                  >
-                    ເປີເຊັນ (%)
-                  </button>
-                </div>
+                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#16a34a', background: '#ecfdf5', border: '1px solid #059669', padding: '2px 10px', borderRadius: '6px' }}>
+                  -{percent || 0}%
+                </span>
               </div>
 
-              {discountType === 'amount' ? (
-                <div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                    {['20000', '30000', '50000', '100000', '150000', '200000'].map(val => (
-                      <button
-                        key={val}
-                        type="button"
-                        className={`btn btn-sm ${amount === val ? 'btn-primary' : 'btn-ghost'}`}
-                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                        onClick={() => setAmount(val)}
-                      >
-                        {Number(val).toLocaleString()} ₭
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    step="5000"
-                    placeholder="ໃສ່ຈຳນວນເງິນ ₭..."
-                    value={amount}
-                    onChange={e => setAmount(e.target.value)}
-                    style={{ fontSize: '1.1rem', fontWeight: 700 }}
-                  />
-                </div>
-              ) : (
-                <div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                    {['5', '10', '15', '20', '30', '50'].map(val => (
-                      <button
-                        key={val}
-                        type="button"
-                        className={`btn btn-sm ${percent === val ? 'btn-primary' : 'btn-ghost'}`}
-                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                        onClick={() => setPercent(val)}
-                      >
-                        {val}%
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="1"
-                    max="100"
-                    placeholder="ໃສ່ເປີເຊັນ %..."
-                    value={percent}
-                    onChange={e => setPercent(e.target.value)}
-                    style={{ fontSize: '1.1rem', fontWeight: 700 }}
-                  />
-                </div>
-              )}
+              {/* Quick % buttons */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                {['5', '10', '15', '20', '25', '30', '40', '50'].map(val => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn btn-sm ${percent === val ? 'btn-primary' : 'btn-ghost'}`}
+                    style={{
+                      padding: '8px 14px',
+                      fontSize: '0.88rem',
+                      fontWeight: percent === val ? 800 : 600,
+                      borderRadius: '8px',
+                      border: percent === val ? 'none' : '1px solid var(--border)'
+                    }}
+                    onClick={() => setPercent(val)}
+                  >
+                    {val}%
+                  </button>
+                ))}
+              </div>
+
+              {/* Input for custom % */}
+              <div style={{ position: 'relative' }}>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="1"
+                  max="100"
+                  placeholder="ກຳນົດເປີເຊັນສ່ວນຫຼຸດ % (ເຊັ່ນ: 10, 20)..."
+                  value={percent}
+                  onChange={e => setPercent(e.target.value)}
+                  style={{
+                    fontSize: '1.25rem',
+                    fontWeight: 800,
+                    paddingRight: '45px',
+                    color: '#166534',
+                    background: '#fff'
+                  }}
+                />
+                <span style={{
+                  position: 'absolute',
+                  right: '16px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  fontWeight: 800,
+                  fontSize: '1.2rem',
+                  color: 'var(--text-muted)',
+                  pointerEvents: 'none'
+                }}>
+                  %
+                </span>
+              </div>
             </div>
 
             {/* Notes / Description */}
