@@ -531,6 +531,94 @@ export async function submitGuestBooking(body) {
   throw new CloudError('ບໍ່ສາມາດບັນທຶກການຈອງໄດ້ ກະລຸນາລອງໃໝ່ ຫຼື ຕິດຕໍ່ຣີສອດໂດຍກົງ');
 }
 
+/** ລູກຄ້າຈອງຫຼາຍຫ້ອງພ້ອມກັນ — ປະມວນຜົນທຸກຫ້ອງພ້ອມກັນໃນ Batch ດຽວແບບໄວທີ່ສຸດ */
+export async function submitGuestMultiBooking(bodies) {
+  if (!Array.isArray(bodies) || bodies.length === 0) return [];
+  if (bodies.length === 1) return [await submitGuestBooking(bodies[0])];
+
+  const plansSnap = await getDocs(collection(db, COLL.ratePlans));
+  const ratePlans = plansSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+
+  const roomSnaps = await Promise.all(bodies.map(async b => {
+    let snap = await getDoc(doc(db, COLL.rooms, String(b.roomId || '')));
+    if (!snap.exists()) {
+      const qSnap = await getDocs(query(collection(db, COLL.rooms), where('number', '==', String(b.roomId || '').trim())));
+      if (!qSnap.empty) snap = qSnap.docs[0];
+    }
+    if (!snap.exists()) throw new CloudError(`ບໍ່ພົບຂໍ້ມູນຫ້ອງ ${b.roomId}`);
+    return { ...snap.data(), id: snap.id };
+  }));
+
+  const prepared = [];
+  for (let i = 0; i < bodies.length; i++) {
+    const body = bodies[i];
+    const room = roomSnaps[i];
+    if (room.status === 'maintenance') throw new CloudError(`ຫ້ອງ ${room.number} ປິດສ້ອມແປງ`);
+    const { checkIn, checkOut } = body;
+    if (!isDate(checkIn) || !isDate(checkOut) || checkIn >= checkOut) throw new CloudError('ວັນທີບໍ່ຖືກຕ້ອງ');
+    if (checkIn < todayStr()) throw new CloudError('ບໍ່ສາມາດຈອງວັນທີຜ່ານມາແລ້ວ');
+    const guestName = str(body.guestName, 120);
+    const guestPhone = str(body.guestPhone, 40);
+    if (!guestName || !guestPhone) throw new CloudError('ກະລຸນາໃສ່ຊື່ ແລະ ເບີໂທ');
+
+    const price = computeStayPrice(room, checkIn, checkOut, ratePlans);
+    const dates = stayDates(checkIn, checkOut);
+    const taken = await takenNights(room.id, dates);
+    if (taken.length) throw new CloudError(`ຫ້ອງ ${room.number} ຖືກຈອງໃນວັນທີທີ່ເລືອກແລ້ວ`);
+
+    const base = {
+      roomId: room.id,
+      checkIn, checkOut,
+      nights: price.nights,
+      roomPrice: Number(room.price) || 0,
+      totalAmount: price.total,
+      remainingAmount: price.total,
+      discount: 0,
+      deposit: 0,
+      guestName, guestPhone,
+      guestNationality: str(body.guestNationality, 60),
+      guestCount: Math.max(1, Math.min(20, Number(body.guestCount) || 1)),
+      passportNo: str(body.passportNo, 40).toUpperCase(),
+      dob: isDate(body.dob) ? body.dob : '',
+      email: str(body.email, 120),
+      address: str(body.address, 300),
+      notes: str(body.notes, 1000),
+      paymentMethod: ['cash', 'transfer', 'qr', 'card'].includes(body.paymentMethod) ? body.paymentMethod : 'cash',
+      status: 'pending',
+      bookingChannel: 'online',
+      checkedInAt: null,
+      checkedOutAt: null,
+      extraCharges: [],
+      payments: [],
+      ...(body.groupId ? {
+        groupId: body.groupId,
+        groupRooms: Array.isArray(body.groupRooms) ? body.groupRooms : [],
+        groupTotalAmount: Number(body.groupTotalAmount) || price.total,
+        groupRemainingAmount: Number(body.groupRemainingAmount) || price.total,
+      } : {}),
+    };
+    if (price.hasAdjustment) {
+      base.nightlyRates = price.nightly.map(n => ({ date: n.date, price: n.price, plan: n.plan?.name || null }));
+    }
+    prepared.push({ base, room, dates });
+  }
+
+  const batch = writeBatch(db);
+  const results = [];
+  const now = new Date().toISOString();
+
+  prepared.forEach(({ base, room, dates }) => {
+    const booking = { ...base, id: generateBookingId(), publicToken: generatePublicToken(), createdAt: now };
+    batch.set(doc(db, COLL.bookings, booking.id), booking);
+    batch.set(doc(db, COLL.publicBookings, booking.publicToken), publicBookingView(booking, room));
+    dates.forEach(dt => batch.set(doc(db, COLL.nights, nightId(room.id, dt)), { roomId: room.id, date: dt, bookingId: booking.id }));
+    results.push(publicBookingView(booking, room));
+  });
+
+  await batch.commit();
+  return results;
+}
+
 /** ລູກຄ້າຈອງກິດຈະກຳອອນລາຍ */
 export async function submitGuestActivity(body) {
   const actSnap = await getDoc(doc(db, COLL.activities, String(body.activityId || '')));

@@ -730,6 +730,20 @@ export function HotelProvider({ children }) {
     loadCatalog();
     return res.booking;
   };
+  const submitOnlineMultiBooking = async (list) => {
+    if (engine.isFirebase()) {
+      const bookings = await cloudCall(() => cloud.submitGuestMultiBooking(list));
+      loadCatalog();
+      return bookings;
+    }
+    const results = [];
+    for (const b of list) {
+      const res = await api('/api/public/bookings', { method: 'POST', body: b, auth: false });
+      results.push(res.booking);
+    }
+    loadCatalog();
+    return results;
+  };
   const submitOnlineActivityBooking = async (data) => {
     if (engine.isFirebase()) return cloudCall(() => cloud.submitGuestActivity(data));
     const res = await api('/api/public/activity-bookings', { method: 'POST', body: data, auth: false });
@@ -777,7 +791,7 @@ export function HotelProvider({ children }) {
       saveRatePlan, deleteRatePlan,
       getStats, getRevenue, getPeriodRange,
       setHotelInfo,
-      submitOnlineBooking, submitOnlineActivityBooking, fetchPublicBooking, signPublicBooking,
+      submitOnlineBooking, submitOnlineMultiBooking, submitOnlineActivityBooking, fetchPublicBooking, signPublicBooking,
       lang, changeLang, t,
     }}>
       {children}

@@ -5,7 +5,7 @@ import {
 } from '../data/initialData';
 
 export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
-  const { rooms, bookings, submitOnlineBooking, hotelInfo, isRoomAvailableForDates } = useHotel();
+  const { rooms, bookings, submitOnlineBooking, submitOnlineMultiBooking, hotelInfo, isRoomAvailableForDates } = useHotel();
   const searchParams = useMemo(() => {
     return new URLSearchParams(searchParamsString || (typeof window !== 'undefined' ? window.location.search : ''));
   }, [searchParamsString]);
@@ -230,28 +230,29 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
         subtotal: Number(r.price || 0) * nights,
       })) : null;
 
-      let primaryRes = null;
-      for (const rm of roomsToBook) {
-        const res = await submitOnlineBooking({
-          roomId: rm.id,
-          checkIn: initialCheckIn,
-          checkOut: initialCheckOut,
-          guestName: form.guestName.trim(),
-          guestPhone: form.guestPhone.trim(),
-          guestNationality: form.guestNationality,
-          passportNo: form.passportNo.trim().toUpperCase(),
-          notes: form.notes.trim(),
-          guestCount: 2,
-          paymentMethod: 'transfer',
-          ...(isMulti ? {
-            groupId,
-            groupRooms: groupRoomsMeta,
-            groupTotalAmount: totalAmount,
-            groupRemainingAmount: totalAmount,
-          } : {}),
-        });
-        if (!primaryRes) primaryRes = res;
-      }
+      const payloads = roomsToBook.map(rm => ({
+        roomId: rm.id,
+        checkIn: initialCheckIn,
+        checkOut: initialCheckOut,
+        guestName: form.guestName.trim(),
+        guestPhone: form.guestPhone.trim(),
+        guestNationality: form.guestNationality,
+        passportNo: form.passportNo.trim().toUpperCase(),
+        notes: form.notes.trim(),
+        guestCount: 2,
+        paymentMethod: 'transfer',
+        ...(isMulti ? {
+          groupId,
+          groupRooms: groupRoomsMeta,
+          groupTotalAmount: totalAmount,
+          groupRemainingAmount: totalAmount,
+        } : {}),
+      }));
+
+      const results = (isMulti && submitOnlineMultiBooking)
+        ? await submitOnlineMultiBooking(payloads)
+        : await Promise.all(payloads.map(p => submitOnlineBooking(p)));
+      const primaryRes = results[0] || null;
 
       const finalCompleted = {
         ...(primaryRes || {}),
