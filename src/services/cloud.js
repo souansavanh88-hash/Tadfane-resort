@@ -452,7 +452,13 @@ const ROOM_TAKEN_MSG = 'ຂໍອະໄພ ຫ້ອງນີ້ຖືກຈອ�
 
 /** ລູກຄ້າຈອງຫ້ອງອອນລາຍ — ກວດ ແລະ ຄິດລາຄາຄືກັນກັບ server ທ້ອງຖິ່ນ */
 export async function submitGuestBooking(body) {
-  const roomSnap = await getDoc(doc(db, COLL.rooms, String(body.roomId || '')));
+  let roomSnap = await getDoc(doc(db, COLL.rooms, String(body.roomId || '')));
+  if (!roomSnap.exists()) {
+    const qSnap = await getDocs(query(collection(db, COLL.rooms), where('number', '==', String(body.roomId || '').trim())));
+    if (!qSnap.empty) {
+      roomSnap = qSnap.docs[0];
+    }
+  }
   if (!roomSnap.exists()) throw new CloudError('ບໍ່ພົບຫ້ອງ');
   const room = { ...roomSnap.data(), id: roomSnap.id };
   if (room.status === 'maintenance') throw new CloudError('ຫ້ອງນີ້ປິດສ້ອມແປງ');

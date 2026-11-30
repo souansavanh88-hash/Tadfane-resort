@@ -117,7 +117,8 @@ service cloud.firestore {
           'totalAmount', 'remainingAmount', 'discount', 'deposit', 'guestName', 'guestPhone',
           'guestNationality', 'guestCount', 'passportNo', 'dob', 'email', 'address', 'notes',
           'paymentMethod', 'status', 'bookingChannel', 'createdAt', 'checkedInAt', 'checkedOutAt',
-          'extraCharges', 'payments'])
+          'extraCharges', 'payments',
+          'groupId', 'groupRooms', 'groupTotalAmount', 'groupRemainingAmount'])
         && d.status == 'pending'
         && d.bookingChannel == 'online'
         && d.deposit == 0
@@ -131,7 +132,8 @@ service cloud.firestore {
         && str(d.guestPhone, 40) && d.guestPhone.size() > 0
         && str(d.publicToken, 64) && d.publicToken.size() >= 12
         && optStr(d, 'notes', 1000) && optStr(d, 'address', 300) && optStr(d, 'email', 120)
-        && optStr(d, 'passportNo', 40) && optStr(d, 'guestNationality', 60);
+        && optStr(d, 'passportNo', 40) && optStr(d, 'guestNationality', 60)
+        && optStr(d, 'groupId', 60);
     }
 
     match /hotel_bookings/{id} {
