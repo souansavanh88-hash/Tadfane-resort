@@ -529,121 +529,13 @@ export default function GuestSelfBookingPage({ onGoHome, searchParamsString }) {
                 padding: '13px',
                 border: 'none',
                 borderRadius: '10px',
-                marginBottom: '10px',
+                marginBottom: 0,
                 boxShadow: '0 4px 12px rgba(37, 211, 102, 0.3)',
               }}
               onClick={() => handleNotifyWhatsApp(liveBooking)}
             >
               💬 ສົ່ງຫຼັກຖານໂອນເງິນຜ່ານ WhatsApp
             </button>
-
-            {/* BUTTON TO RE-ENTER OR ENTER A NEW BOOKING */}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              style={{
-                width: '100%',
-                padding: '10px',
-                fontWeight: 700,
-                fontSize: '0.84rem',
-                borderRadius: '10px',
-                background: '#f1f5f9',
-                border: '1px solid #cbd5e1',
-                color: '#334155',
-                marginBottom: '10px',
-              }}
-              onClick={() => {
-                try {
-                  if (storageKey) localStorage.removeItem(storageKey);
-                  localStorage.removeItem('tadfane_last_guest_profile');
-                } catch {}
-                setCompletedBooking(null);
-                setForm({
-                  guestName: '',
-                  guestPhone: '',
-                  guestNationality: 'ລາວ',
-                  passportNo: '',
-                  notes: '',
-                });
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            >
-              ✍️ ປ້ອນຂໍ້ມູນໃໝ່ / ແກ້ໄຂຂໍ້ມູນ (New Entry / Edit)
-            </button>
-
-            {/* BUTTON TO BOOK NEXT / ANOTHER ROOM */}
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{
-                width: '100%',
-                padding: '12px',
-                fontWeight: 800,
-                fontSize: '0.92rem',
-                borderRadius: '10px',
-                background: '#183D2D',
-                border: 'none',
-                color: '#fff',
-                boxShadow: '0 2px 8px rgba(24,61,45,0.2)',
-              }}
-              onClick={() => setShowRoomPicker(v => !v)}
-            >
-              🏨 {showRoomPicker ? '▴ ປິດລາຍການຫ້ອງ' : '➕ ຈອງຫ້ອງຕໍ່ໄປ (ຈອງຫ້ອງອື່ນເພີ່ມ)'}
-            </button>
-
-            {/* COLLAPSIBLE ROOM PICKER */}
-            {showRoomPicker && (
-              <div style={{
-                marginTop: '14px',
-                textAlign: 'left',
-                background: '#f8fafc',
-                padding: '14px',
-                borderRadius: '12px',
-                border: '1.5px solid #cbd5e1',
-              }}>
-                <div style={{ fontWeight: 800, fontSize: '0.88rem', color: '#183D2D', marginBottom: '8px' }}>
-                  🏨 ເລືອກຫ້ອງວ່າງທີ່ຕ້ອງການຈອງຕໍ່ໄປ ({formatDate(initialCheckIn)}):
-                </div>
-                <div style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
-                  gap: '8px',
-                  maxHeight: '220px',
-                  overflowY: 'auto',
-                }}>
-                  {availableRoomsForNext.map(r => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      style={{
-                        background: '#fff',
-                        border: '1.5px solid #86efac',
-                        borderRadius: '8px',
-                        padding: '10px 8px',
-                        textAlign: 'center',
-                        cursor: 'pointer',
-                      }}
-                      onClick={() => {
-                        setOverrideRoom(r);
-                        setCompletedBooking(null);
-                        setShowRoomPicker(false);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    >
-                      <div style={{ fontWeight: 800, color: '#166534', fontSize: '1rem' }}>ຫ້ອງ {r.number}</div>
-                      <div style={{ fontSize: '0.72rem', color: '#15803d', marginTop: '2px' }}>
-                        {formatCurrency(r.price)}/ຄືນ
-                      </div>
-                    </button>
-                  ))}
-                  {availableRoomsForNext.length === 0 && (
-                    <div style={{ fontSize: '0.8rem', color: '#64748b', gridColumn: '1 / -1', textAlign: 'center', padding: '12px' }}>
-                      ບໍ່ມີຫ້ອງວ່າງເພີ່ມເຕີມໃນວັນທີນີ້
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         ) : isLockedByOther ? (
           /* 2. LOCKED SCREEN: ROOM ALREADY RESERVED BY SOMEONE */
