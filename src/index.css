@@ -595,6 +595,7 @@ ul { list-style: none; }
 
   /* Force receipt or registration form printable to be visible and occupy 100% width on page */
   .receipt-printable, .receipt-printable *,
+  .voucher-printable, .voucher-printable *,
   .reg-printable, .reg-printable *,
   .shift-printable, .shift-printable * {
     visibility: visible !important;
@@ -1066,10 +1067,11 @@ ul { list-style: none; }
 
 /* Screen vs Print display overrides for receipt preview */
 @media screen {
-  .receipt-printable {
+  .receipt-printable:not(.voucher-printable) {
     display: none !important;
   }
-  .modal-body .receipt-printable {
+  .modal-body .receipt-printable,
+  .voucher-printable {
     display: block !important;
   }
 }

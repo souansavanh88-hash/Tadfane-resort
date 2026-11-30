@@ -542,12 +542,18 @@ export default function DiscountsPage() {
           onClick={(e) => e.target === e.currentTarget && setPrintingVoucher(null)}
           style={{ zIndex: 9999 }}
         >
-          <div className="modal" style={{ maxWidth: '480px', padding: 0, background: 'transparent', boxShadow: 'none' }}>
-            <PrintDiscountVoucher
-              voucher={printingVoucher}
-              hotelInfo={hotelInfo}
-              onClose={() => setPrintingVoucher(null)}
-            />
+          <div className="modal" style={{ maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div className="modal-header">
+              <span className="modal-title">🏷️ ບິນສ່ວນຫຼຸດ ({printingVoucher.id})</span>
+              <button type="button" className="modal-close" onClick={() => setPrintingVoucher(null)}>✕</button>
+            </div>
+            <div className="modal-body" style={{ padding: '16px' }}>
+              <PrintDiscountVoucher
+                voucher={printingVoucher}
+                hotelInfo={hotelInfo}
+                onClose={() => setPrintingVoucher(null)}
+              />
+            </div>
           </div>
         </div>
       )}
