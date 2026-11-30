@@ -106,6 +106,7 @@ export function HotelProvider({ children }) {
   const [expenses, setExpenses] = useSyncedList('expenses');
   const [maintenanceLogs, setMaintenanceLogs] = useSyncedList('maintenanceLogs');
   const [syncedRatePlans, setRatePlans] = useSyncedList('ratePlans');
+  const [discountVouchers, setDiscountVouchers] = useSyncedList('discounts');
   const [syncedHotelInfo, setHotelInfoState] = useSyncedDoc('hotelInfo', initialHotelInfo);
 
   const [dataReady, setDataReady] = useState(false);
@@ -598,6 +599,52 @@ export function HotelProvider({ children }) {
     logAudit(null, 'expense.delete', `ລຶບລາຍຈ່າຍ "${e?.description || id}" ${e?.amount || 0} ₭`);
   };
 
+  // ================== DISCOUNT VOUCHERS ==================
+  const addDiscountVoucher = (voucherData) => {
+    const today = todayStr();
+    const dateCode = today.replace(/-/g, '').slice(2);
+    const randCode = Math.floor(1000 + Math.random() * 9000);
+    const newVoucher = {
+      id: `DC${dateCode}-${randCode}`,
+      status: 'active', // 'active' | 'redeemed' | 'cancelled'
+      createdAt: new Date().toISOString(),
+      date: voucherData.date || today,
+      issuedBy: currentUser?.name || '',
+      ...voucherData,
+      amount: Number(voucherData.amount || 0),
+    };
+    setDiscountVouchers(prev => [newVoucher, ...prev]);
+    logAudit(null, 'discount.issue', `ອອກບິນສ່ວນຫຼຸດ ${newVoucher.id} ມູນຄ່າ ${newVoucher.amount} ₭ ໃຫ້ ${newVoucher.guestName || newVoucher.roomNumber || 'ແຂກ'}`);
+    return newVoucher;
+  };
+
+  const redeemDiscountVoucher = (voucherId, note = '') => {
+    setDiscountVouchers(prev => prev.map(v => {
+      if (v.id !== voucherId) return v;
+      return {
+        ...v,
+        status: 'redeemed',
+        redeemedAt: new Date().toISOString(),
+        redeemedBy: currentUser?.name || '',
+        redeemNote: note,
+      };
+    }));
+    logAudit(null, 'discount.redeem', `ນຳໃຊ້ບິນສ່ວນຫຼຸດ ${voucherId}`);
+  };
+
+  const cancelDiscountVoucher = (voucherId, reason = 'ຍົກເລີກ') => {
+    setDiscountVouchers(prev => prev.map(v => {
+      if (v.id !== voucherId) return v;
+      return {
+        ...v,
+        status: 'cancelled',
+        cancelledAt: new Date().toISOString(),
+        cancelReason: reason,
+      };
+    }));
+    logAudit(null, 'discount.cancel', `ຍົກເລີກບິນສ່ວນຫຼຸດ ${voucherId}: ${reason}`);
+  };
+
   // ================== MAINTENANCE / HOUSEKEEPING ==================
   const reportMaintenance = ({ roomId, issue, priority = 'normal', closeRoom = false }) => {
     const log = {
@@ -845,6 +892,7 @@ export function HotelProvider({ children }) {
       addActivitySale, updateActivitySale, cancelActivitySale, updateActivity, saveActivityNow,
       addShiftClose,
       addExpense, updateExpense, deleteExpense,
+      discountVouchers, addDiscountVoucher, redeemDiscountVoucher, cancelDiscountVoucher,
       reportMaintenance, resolveMaintenance,
       saveRatePlan, deleteRatePlan,
       getStats, getRevenue, getPeriodRange,

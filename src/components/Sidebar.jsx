@@ -21,6 +21,7 @@ const NAV_ITEMS = [
       { id: 'booking', icon: '📋', labelKey: 'sidebarBooking', roles: ['owner', 'reception'] },
       { id: 'checkin', icon: '📱', labelKey: 'sidebarCheckin', roles: ['owner', 'reception'] },
       { id: 'activities', icon: '🎡', labelKey: 'sidebarActivities', roles: ['owner', 'reception'] },
+      { id: 'discounts', icon: '🏷️', label: 'ບິນສ່ວນຫຼຸດ', roles: ['owner', 'reception'] },
       { id: 'housekeeping', icon: '🧹', label: 'ແມ່ບ້ານ & ສ້ອມແປງ', roles: ['owner', 'reception', 'housekeeping'] },
       { id: 'expenses', icon: '📉', label: 'ລາຍຈ່າຍ', roles: ['owner', 'reception'] },
     ]

@@ -19,6 +19,7 @@ const TabletCheckInPage = lazy(() => import('./pages/TabletCheckInPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
+const DiscountsPage = lazy(() => import('./pages/DiscountsPage'));
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage'));
 const HousekeepingPage = lazy(() => import('./pages/HousekeepingPage'));
 
@@ -167,6 +168,7 @@ function AppRoutes() {
       case 'booking': return <BookingPage navigate={navigate} />;
       case 'checkin': return <TabletCheckInPage />;
       case 'activities': return <ActivitiesPage />;
+      case 'discounts': return <DiscountsPage />;
       case 'housekeeping': return <HousekeepingPage />;
       case 'expenses': return <ExpensesPage />;
       case 'reports': return <ReportsPage />;
@@ -181,6 +183,7 @@ function AppRoutes() {
     booking: { title: t('bookingTitle'), subtitle: t('bookingSubtitle') },
     checkin: { title: t('checkinTitle'), subtitle: t('checkinSubtitle') },
     activities: { title: t('activitiesTitle'), subtitle: t('activitiesSubtitle') },
+    discounts: { title: '🏷️ ບິນສ່ວນຫຼຸດ', subtitle: 'ອອກບິນ ແລະ ຄູປອງສ່ວນຫຼຸດສຳລັບແຂກທີ່ພັກຢູ່ຣີສອດ' },
     housekeeping: { title: '🧹 ແມ່ບ້ານ & ສ້ອມແປງ', subtitle: 'ຫ້ອງລໍອະນາໄມ, ແຈ້ງບັນຫາ ແລະ ປະຫວັດການສ້ອມແປງ' },
     expenses: { title: '📉 ລາຍຈ່າຍ', subtitle: 'ບັນທຶກຄ່າໃຊ້ຈ່າຍຂອງຣີສອດ ເພື່ອຄິດໄລ່ກຳໄລ' },
     reports: { title: t('reportsTitle'), subtitle: t('reportsSubtitle') },

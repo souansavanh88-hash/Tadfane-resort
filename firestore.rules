@@ -191,6 +191,9 @@ service cloud.firestore {
     match /hotel_expenses/{id} {
       allow read, write: if isFrontDesk();
     }
+    match /hotel_discounts/{id} {
+      allow read, write: if isFrontDesk();
+    }
     match /hotel_maintenance/{id} {
       allow read, write: if anyStaff();
     }

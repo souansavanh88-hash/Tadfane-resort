@@ -300,8 +300,8 @@ export function AuthProvider({ children }) {
   const canAccess = (feature) => {
     if (!currentUser) return false;
     const permissions = {
-      owner: ['dashboard', 'cashier', 'booking', 'activities', 'checkin', 'checkout', 'housekeeping', 'expenses', 'reports', 'settings', 'users', 'audit'],
-      reception: ['dashboard', 'cashier', 'booking', 'activities', 'checkin', 'checkout', 'housekeeping', 'expenses'],
+      owner: ['dashboard', 'cashier', 'booking', 'activities', 'checkin', 'checkout', 'housekeeping', 'expenses', 'reports', 'settings', 'users', 'audit', 'discounts'],
+      reception: ['dashboard', 'cashier', 'booking', 'activities', 'checkin', 'checkout', 'housekeeping', 'expenses', 'discounts'],
       housekeeping: ['dashboard', 'housekeeping'],
     };
     return permissions[currentUser.role]?.includes(feature) ?? false;

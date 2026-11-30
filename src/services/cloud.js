@@ -50,6 +50,7 @@ export const COLL = {
   audit: 'hotel_audit_log',
   info: 'hotel_info',
   private: 'hotel_private',
+  discounts: 'hotel_discounts',
 };
 
 /** ຊື່ collection ໃນແອັບ → ຊື່ໃນ Firestore */
@@ -63,6 +64,7 @@ export const DATA_COLLECTIONS = {
   maintenanceLogs: COLL.maintenance,
   ratePlans: COLL.ratePlans,
   auditLog: COLL.audit,
+  discounts: COLL.discounts,
 };
 
 /** collection ທີ່ແຕ່ລະບົດບາດອ່ານໄດ້ (ຕ້ອງກົງກັບ firestore.rules) */
