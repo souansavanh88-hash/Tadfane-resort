@@ -13,9 +13,10 @@ const MAX_LEDGER_ENTRIES = 300;
 // 🧹 ລຶບ cache ທົດລອງເກົ່າອອກຈາກເຄື່ອງເມື່ອຂຶ້ນລະບົບຕົວຈິງ (Go-Live Clean)
 if (typeof window !== 'undefined') {
   try {
-    if (!localStorage.getItem('tadfane_go_live_clean_v1')) {
+    if (!localStorage.getItem('tadfane_go_live_clean_v2')) {
       localStorage.removeItem('tadfane_emergency_ledger_v1');
       localStorage.removeItem('tadfane_emergency_ledger_v2');
+      localStorage.removeItem('tadfane_emergency_ledger_v3');
       localStorage.removeItem('tadfane_public_catalog_cache_v2');
       localStorage.removeItem('hotel_outbox');
       localStorage.removeItem('tadfane_booking_draft_v2');
@@ -26,6 +27,7 @@ if (typeof window !== 'undefined') {
         }
       }
       localStorage.setItem('tadfane_go_live_clean_v1', '1');
+      localStorage.setItem('tadfane_go_live_clean_v2', '1');
     }
   } catch {}
 }
@@ -214,7 +216,9 @@ export function getRecoverableBookings(activeBookings = []) {
 
     const recoverable = [];
     for (const [id, record] of Object.entries(ledger)) {
-      if (record.status === 'deleted') continue;
+      // ກູ້ຄືນສະເພາະລາຍການທີ່ຍັງບໍ່ທັນຢືນຢັນຂຶ້ນ Cloud (pending_verification) ເທົ່ານັ້ນ
+      // ຖ້າ status === 'synced' ຫຼື 'deleted' ຫ້າມດຶງກັບຄືນ (ປ້ອງກັນຂໍ້ມູນທີ່ຖືກລຶບແລ້ວເດັ້ງກັບຄືນ)
+      if (record.status !== 'pending_verification') continue;
       if (record.timestamp && record.timestamp < sevenDaysAgo) continue;
       // ຖ້າບໍ່ມີໃນ activeBookings ແຕ່ມີໃນ ledger
       if (!activeIds.has(id) && record.booking) {
