@@ -496,10 +496,32 @@ export function HotelProvider({ children }) {
     logAudit(null, 'booking.noshow', `ໝາຍ No-Show ການຈອງ ${bookingId}`);
   };
 
-  const confirmBooking = (bookingId) => {
-    setBookings(prev => prev.map(b =>
-      b.id === bookingId ? { ...b, status: 'booked', confirmedAt: new Date().toISOString() } : b
-    ));
+  const confirmBooking = (bookingId, paymentInfo = null) => {
+    const now = new Date().toISOString();
+    setBookings(prev => prev.map(b => {
+      if (b.id !== bookingId) return b;
+      const dep = paymentInfo?.deposit !== undefined
+        ? Number(paymentInfo.deposit || 0)
+        : Number(b.deposit || 0);
+      const method = paymentInfo?.paymentMethod || b.paymentMethod || 'transfer';
+      const remaining = paymentInfo?.remainingAmount !== undefined
+        ? Number(paymentInfo.remainingAmount || 0)
+        : Math.max(0, Number(b.totalAmount || 0) - dep);
+      const existingPaid = (b.payments || []).reduce((s, p) => s + Number(p.amount || 0), 0);
+      const diffPay = dep - existingPaid;
+      const newPay = diffPay > 0
+        ? makePayment(diffPay, method, 'deposit', 'ຢືນຢັນຮັບເງິນຈອງ')
+        : null;
+      return {
+        ...b,
+        status: 'booked',
+        confirmedAt: now,
+        deposit: dep,
+        paymentMethod: method,
+        remainingAmount: remaining,
+        ...(newPay ? { payments: [...(b.payments || []), newPay] } : {}),
+      };
+    }));
     logAudit(null, 'booking.confirm', `ຢືນຢັນການຈອງອອນລາຍ ${bookingId}`);
   };
 
@@ -568,11 +590,27 @@ export function HotelProvider({ children }) {
 
   // ================== SHIFT CLOSE ==================
   const addShiftClose = (record) => {
-    const rec = { id: record.id || newId('SC'), closedBy: currentUser?.name || '', ...record };
+    const rec = { id: record.id || newId('SC'), status: 'closed', closedBy: currentUser?.name || '', ...record };
     setShiftCloses(prev => [rec, ...prev]);
     logAudit(null, 'shift.close', `ປິດກະວັນທີ ${rec.date || '-'}`);
     return rec;
   };
+
+  const reopenShift = (dateStr) => {
+    const target = dateStr || todayStr();
+    const nowIso = new Date().toISOString();
+    setShiftCloses(prev => prev.map(s =>
+      s.date === target && s.status !== 'reopened'
+        ? { ...s, status: 'reopened', reopenedAt: nowIso, reopenedBy: currentUser?.name || '' }
+        : s
+    ));
+    logAudit(null, 'shift.reopen', `ເປີດກະຂາຍຫ້ອງຄືນວັນທີ ${target}`);
+  };
+
+  const isShiftClosedOnDate = useCallback((dateStr) => {
+    const target = dateStr || todayStr();
+    return (shiftCloses || []).find(s => s.date === target && s.status !== 'reopened') || null;
+  }, [shiftCloses]);
 
   // ================== EXPENSES ==================
   const addExpense = (data) => {
@@ -599,13 +637,14 @@ export function HotelProvider({ children }) {
     logAudit(null, 'expense.delete', `ລຶບລາຍຈ່າຍ "${e?.description || id}" ${e?.amount || 0} ₭`);
   };
 
-  // ================== DISCOUNT VOUCHERS ==================
+  // ================== DISCOUNT & BREAKFAST VOUCHERS ==================
   const addDiscountVoucher = (voucherData) => {
     const today = todayStr();
     const dateCode = today.replace(/-/g, '').slice(2);
     const randCode = Math.floor(1000 + Math.random() * 9000);
+    const isBreakfast = voucherData.voucherKind === 'breakfast';
     const newVoucher = {
-      id: `DC${dateCode}-${randCode}`,
+      id: `${isBreakfast ? 'BF' : 'DC'}${dateCode}-${randCode}`,
       status: 'active', // 'active' | 'redeemed' | 'cancelled'
       createdAt: new Date().toISOString(),
       date: voucherData.date || today,
@@ -614,7 +653,11 @@ export function HotelProvider({ children }) {
       amount: Number(voucherData.amount || 0),
     };
     setDiscountVouchers(prev => [newVoucher, ...prev]);
-    logAudit(null, 'discount.issue', `ອອກບິນສ່ວນຫຼຸດ ${newVoucher.id} ມູນຄ່າ ${newVoucher.amount} ₭ ໃຫ້ ${newVoucher.guestName || newVoucher.roomNumber || 'ແຂກ'}`);
+    if (isBreakfast) {
+      logAudit(null, 'breakfast.issue', `ອອກບິນອາຫານເຊົ້າ ${newVoucher.id} (${newVoucher.paxCount || 1} ໃບ) ໃຫ້ ${newVoucher.guestName || newVoucher.roomNumber || 'ແຂກ'}`);
+    } else {
+      logAudit(null, 'discount.issue', `ອອກບິນສ່ວນຫຼຸດ ${newVoucher.id} ມູນຄ່າ ${newVoucher.amount} ₭ ໃຫ້ ${newVoucher.guestName || newVoucher.roomNumber || 'ແຂກ'}`);
+    }
     return newVoucher;
   };
 
@@ -733,7 +776,19 @@ export function HotelProvider({ children }) {
 
   /** ການຈ່າຍເງິນຂອງ booking (booking ເກົ່າທີ່ບໍ່ມີ ledger → ສ້າງຈາກຂໍ້ມູນເດີມ) */
   const getBookingPayments = useCallback((b) => {
-    if (Array.isArray(b.payments)) return b.payments;
+    if (Array.isArray(b.payments) && b.payments.length > 0) return b.payments;
+    if (Array.isArray(b.payments) && b.payments.length === 0) {
+      if (!['cancelled', 'no_show', 'pending'].includes(b.status) && Number(b.deposit || 0) > 0) {
+        return [{
+          id: `legacy-dep-${b.id}`,
+          at: b.confirmedAt || b.createdAt,
+          amount: Number(b.deposit),
+          method: b.paymentMethod || 'transfer',
+          type: 'deposit',
+        }];
+      }
+      return [];
+    }
     if (['cancelled', 'no_show', 'pending'].includes(b.status)) return [];
     const extras = (b.extraCharges || []).reduce((s, e) => s + Number(e.amount || 0), 0);
     const total = b.finalTotal ?? ((b.totalAmount || 0) + extras);
@@ -890,7 +945,7 @@ export function HotelProvider({ children }) {
       confirmBooking, rejectBooking, addExtraChargeToBooking, getPaidTotal, getBookingPayments,
       getBookingForRoom, getActiveBookingForRoom,
       addActivitySale, updateActivitySale, cancelActivitySale, updateActivity, saveActivityNow,
-      addShiftClose,
+      addShiftClose, reopenShift, isShiftClosedOnDate,
       addExpense, updateExpense, deleteExpense,
       discountVouchers, addDiscountVoucher, redeemDiscountVoucher, cancelDiscountVoucher,
       reportMaintenance, resolveMaintenance,

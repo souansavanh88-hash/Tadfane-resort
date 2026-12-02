@@ -16,85 +16,273 @@ const normMethod = (m) => {
   return ['cash', 'transfer', 'qr', 'card'].includes(k) ? k : 'cash';
 };
 
-export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClosed }) {
+const METHOD_BADGE = {
+  cash: { bg: '#dcfce7', color: '#166534', label: '💵 ເງິນສົດ' },
+  transfer: { bg: '#dbeafe', color: '#1e40af', label: '📲 ເງິນໂອນ' },
+  qr: { bg: '#fef3c7', color: '#92400e', label: '📱 QR Code' },
+  card: { bg: '#f3e8ff', color: '#6b21a8', label: '💳 ບັດ' },
+};
+
+const STATUS_LABEL = {
+  checked_in: 'ກຳລັງພັກ',
+  checked_out: 'ອອກແລ້ວ',
+  cancelled: 'ຍົກເລີກ',
+  no_show: 'No-Show',
+  booked: 'ຈອງແລ້ວ',
+  pending: 'ລໍຢືນຢັນ',
+};
+
+/** ຈຳແນກວ່າລາຍການຮັບ/ຄືນເງິນນີ້ ເປັນ "ເງິນການຈ່ອງ" ຫຼື "ເງິນວັນ" */
+const isBookingAccountPayment = (p, b, targetDate) => {
+  const type = String(p?.type || '').toLowerCase();
+  if (type === 'deposit') return true;
+  if (type === 'adjust') {
+    if (!b.checkedInAt || localDayOf(b.checkedInAt) > targetDate) return true;
+    if (['booked', 'pending'].includes(b.status)) return true;
+    if (b.checkIn && b.checkIn > targetDate) return true;
+    return false;
+  }
+  if (type === 'refund') {
+    return !b.checkedInAt;
+  }
+  if (type === 'legacy') {
+    if (['booked', 'pending'].includes(b.status)) return true;
+    if (b.checkIn && b.checkIn > targetDate) return true;
+    return false;
+  }
+  return false;
+};
+
+const emptyAccountTotals = () => ({ cash: 0, transfer: 0, qr: 0, card: 0, total: 0, refund: 0 });
+
+function AccountMethodCards({ accent, title, badgeText, total, billCountLabel, cash, cashSub, transferQr, transferSub, card, refund }) {
+  return (
+    <div style={{
+      background: accent.bg,
+      border: `1.5px solid ${accent.border}`,
+      borderRadius: '12px',
+      padding: '14px',
+      marginBottom: '14px',
+    }}>
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '6px',
+        marginBottom: '10px',
+      }}>
+        <div style={{ fontSize: '0.94rem', fontWeight: 800, color: accent.titleColor }}>
+          {title}
+        </div>
+        {badgeText && (
+          <span style={{
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            padding: '2px 8px',
+            borderRadius: '999px',
+            background: accent.badgeBg,
+            color: accent.titleColor,
+            border: `1px solid ${accent.border}`,
+          }}>
+            {badgeText}
+          </span>
+        )}
+      </div>
+
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+        gap: '8px',
+      }}>
+        <div style={{ background: '#fff', border: `1px solid ${accent.border}`, padding: '10px 12px', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>💰 ຍອດລວມບັນຊີນີ້</div>
+          <div style={{ fontSize: '1.18rem', fontWeight: 800, color: accent.titleColor, marginTop: '2px' }}>
+            {formatCurrency(total)}
+          </div>
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{billCountLabel}</div>
+        </div>
+
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 12px', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.72rem', color: '#166534' }}>💵 ເງິນສົດ (Cash)</div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#15803d', marginTop: '2px' }}>
+            {formatCurrency(cash)}
+          </div>
+          <div style={{ fontSize: '0.68rem', color: '#166534' }}>{cashSub}</div>
+        </div>
+
+        <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 12px', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.72rem', color: '#1e40af' }}>📲 ເງິນໂອນ / QR</div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#2563eb', marginTop: '2px' }}>
+            {formatCurrency(transferQr)}
+          </div>
+          <div style={{ fontSize: '0.68rem', color: '#1e40af' }}>{transferSub}</div>
+        </div>
+
+        <div style={{ background: '#faf5ff', border: '1px solid #e9d5ff', padding: '10px 12px', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.72rem', color: '#6b21a8' }}>💳 ບັດຮູດ (Card)</div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#7e22ce', marginTop: '2px' }}>
+            {formatCurrency(card)}
+          </div>
+          <div style={{ fontSize: '0.68rem', color: '#6b21a8' }}>EDC Terminal</div>
+        </div>
+
+        {refund > 0 && (
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '10px 12px', borderRadius: '8px' }}>
+            <div style={{ fontSize: '0.72rem', color: '#991b1b' }}>↩️ ຄືນເງິນລູກຄ້າ</div>
+            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#b91c1c', marginTop: '2px' }}>
+              − {formatCurrency(refund)}
+            </div>
+            <div style={{ fontSize: '0.68rem', color: '#991b1b' }}>ຫັກອອກແລ້ວ</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClosed, onShiftReopened }) {
   const { toast } = useToast();
-  const { bookings = [], activitySales = [], hotelInfo, shiftCloses = [], addShiftClose, getBookingPayments } = useHotel();
+  const {
+    bookings = [],
+    rooms = [],
+    activitySales = [],
+    hotelInfo,
+    shiftCloses = [],
+    addShiftClose,
+    reopenShift,
+    isShiftClosedOnDate,
+    getBookingPayments,
+  } = useHotel();
   const { currentUser } = useAuth();
   const targetDate = viewDate || todayStr();
 
-  // Closing cash count state
-  const [openingFloat, setOpeningFloat] = useState(0); // ເງິນທອນຕອນເປີດກະ
-  const [countedCash, setCountedCash] = useState(''); // ເງິນສົດຕົວຈິງໃນລິ້ນຊັກ
+  // Closing cash count state (for Daily Cash Drawer by default; booking cash is separated)
+  const [openingFloat, setOpeningFloat] = useState(0);
+  const [countedCash, setCountedCash] = useState('');
+  const [includeBookingCashInDrawer, setIncludeBookingCashInDrawer] = useState(false);
   const [notes, setNotes] = useState('');
-  // ປະຫວັດການປິດກະ (ແບ່ງປັນທຸກເຄື່ອງຜ່ານ server)
+
   const savedRecords = useMemo(
     () => [...shiftCloses].sort((a, b) => String(b.closedAt || '').localeCompare(String(a.closedAt || ''))),
     [shiftCloses]
   );
+  const activeClosedRecord = isShiftClosedOnDate ? isShiftClosedOnDate(targetDate) : null;
   const [isClosedSuccess, setIsClosedSuccess] = useState(false);
 
-  // ສະຫຼຸບເງິນທີ່ຮັບແທ້ໃນວັນທີ targetDate (ຕາມ payment ledger)
+  // ສະຫຼຸບເງິນທີ່ຮັບແທ້ໃນວັນທີ targetDate ໂດຍແຍກເປັນ 2 ບັນຊີ:
+  // 1) ບັນຊີເງິນວັນ (Daily): ຂາຍຫ້ອງໜ້າຮ້ານ, Check-in, Check-out, ກິດຈະກຳ
+  // 2) ບັນຊີເງິນການຈ່ອງ (Booking): ເງິນມັດຈຳ / ຈອງຫ້ອງລ່ວງໜ້າ / ຢືນຢັນໂອນຈອງ
   const summary = useMemo(() => {
-    const totals = { cash: 0, transfer: 0, qr: 0, card: 0 };
-    let refundTotal = 0;
-    let roomTotal = 0;
+    const daily = emptyAccountTotals();
+    const bookingAcc = emptyAccountTotals();
+    const dailyRoomItems = [];
+    const bookingItems = [];
 
-    // ຫ້ອງພັກ: ທຸກການຮັບ/ຄືນເງິນທີ່ເກີດຂຶ້ນໃນວັນນີ້ (ລວມທັງການຈອງທີ່ຍົກເລີກແລ້ວ ແຕ່ມີການຄືນເງິນ)
-    const dayBookings = [];
+    let dailyRoomTotal = 0;
+
     bookings.forEach(b => {
       const pays = (getBookingPayments ? getBookingPayments(b) : (b.payments || []))
         .filter(p => p && p.at && localDayOf(p.at) === targetDate);
       if (!pays.length) return;
-      let dayPaid = 0;
-      let dayRefund = 0;
-      const methods = [];
+
+      let dPaid = 0;
+      let dRefund = 0;
+      const dMethods = [];
+
+      let bPaid = 0;
+      let bRefund = 0;
+      const bMethods = [];
+
       pays.forEach(p => {
         const amt = Number(p.amount || 0);
         const m = normMethod(p.method);
-        totals[m] += amt;
-        dayPaid += amt;
-        if (amt < 0) dayRefund += -amt;
-        if (!methods.includes(m)) methods.push(m);
+        if (isBookingAccountPayment(p, b, targetDate)) {
+          bookingAcc[m] += amt;
+          bookingAcc.total += amt;
+          bPaid += amt;
+          if (amt < 0) {
+            bookingAcc.refund += -amt;
+            bRefund += -amt;
+          }
+          if (!bMethods.includes(m)) bMethods.push(m);
+        } else {
+          daily[m] += amt;
+          daily.total += amt;
+          dailyRoomTotal += amt;
+          dPaid += amt;
+          if (amt < 0) {
+            daily.refund += -amt;
+            dRefund += -amt;
+          }
+          if (!dMethods.includes(m)) dMethods.push(m);
+        }
       });
-      refundTotal += dayRefund;
-      roomTotal += dayPaid;
-      dayBookings.push({ ...b, dayPaid, dayRefund, dayMethods: methods });
+
+      if (dMethods.length > 0) {
+        dailyRoomItems.push({ ...b, paidInAcc: dPaid, refundInAcc: dRefund, accMethods: dMethods });
+      }
+      if (bMethods.length > 0) {
+        bookingItems.push({ ...b, paidInAcc: bPaid, refundInAcc: bRefund, accMethods: bMethods });
+      }
     });
 
-    // ກິດຈະກຳ (ຂາຍແຍກ) ທີ່ຮັບເງິນໃນວັນນີ້
+    // ກິດຈະກຳ (ຂາຍແຍກ) ທີ່ຮັບເງິນໃນວັນນີ້ -> ເຂົ້າບັນຊີເງິນວັນ
     const dayActs = activitySales.filter(s => {
       if (s.status && s.status !== 'paid') return false;
-      if (s.chargeToBookingId) return false; // charged to room already
+      if (s.chargeToBookingId) return false;
       return localDayOf(s.paidAt || s.createdAt || s.date) === targetDate;
     });
 
     let actTotal = 0;
     dayActs.forEach(a => {
       const amt = Number(a.totalAmount || 0);
+      const m = normMethod(a.paymentMethod);
       actTotal += amt;
-      totals[normMethod(a.paymentMethod)] += amt;
+      daily[m] += amt;
+      daily.total += amt;
     });
 
-    const grandTotal = roomTotal + actTotal;
-    const expectedCashInDrawer = Number(openingFloat || 0) + totals.cash;
+    const dailyBillCount = dailyRoomItems.length + dayActs.length;
+    const bookingBillCount = bookingItems.length;
+    const grandTotal = daily.total + bookingAcc.total;
+
+    const totalCash = daily.cash + bookingAcc.cash;
+    const totalTransfer = daily.transfer + bookingAcc.transfer;
+    const totalQr = daily.qr + bookingAcc.qr;
+    const totalCard = daily.card + bookingAcc.card;
+    const refundTotal = daily.refund + bookingAcc.refund;
+
+    const expectedDailyCash = Number(openingFloat || 0) + daily.cash;
+    const expectedCashInDrawer = Number(openingFloat || 0) + daily.cash + (includeBookingCashInDrawer ? bookingAcc.cash : 0);
 
     return {
-      billCount: dayBookings.length + dayActs.length,
-      roomBookingsCount: dayBookings.length,
-      actSalesCount: dayActs.length,
+      billCount: dailyBillCount + bookingBillCount,
       grandTotal,
-      roomTotal,
+      roomTotal: dailyRoomTotal + bookingAcc.total,
       actTotal,
       refundTotal,
-      cashTotal: totals.cash,
-      transferTotal: totals.transfer,
-      qrTotal: totals.qr,
-      cardTotal: totals.card,
+      cashTotal: totalCash,
+      transferTotal: totalTransfer,
+      qrTotal: totalQr,
+      cardTotal: totalCard,
+      expectedDailyCash,
       expectedCashInDrawer,
-      dayBookings,
-      dayActs,
+      daily: {
+        ...daily,
+        roomTotal: dailyRoomTotal,
+        actTotal,
+        billCount: dailyBillCount,
+        roomItems: dailyRoomItems,
+        actItems: dayActs,
+      },
+      booking: {
+        ...bookingAcc,
+        billCount: bookingBillCount,
+        items: bookingItems,
+      },
     };
-  }, [bookings, activitySales, targetDate, openingFloat, getBookingPayments]);
+  }, [bookings, activitySales, targetDate, openingFloat, includeBookingCashInDrawer, getBookingPayments]);
 
   const countedCashNum = countedCash === '' ? summary.expectedCashInDrawer : Number(countedCash);
   const diff = countedCashNum - summary.expectedCashInDrawer;
@@ -106,6 +294,7 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
       closedAt: new Date().toISOString(),
       closedBy: currentUser?.name || 'Cashier',
       openingFloat: Number(openingFloat || 0),
+      // Combined totals (legacy compatible)
       roomTotal: summary.roomTotal,
       actTotal: summary.actTotal,
       refundTotal: summary.refundTotal,
@@ -114,6 +303,23 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
       transferTotal: summary.transferTotal,
       qrTotal: summary.qrTotal,
       cardTotal: summary.cardTotal,
+      // ☀️ ບັນຊີເງິນວັນ (Daily Account)
+      dailyTotal: summary.daily.total,
+      dailyRoomTotal: summary.daily.roomTotal,
+      dailyActTotal: summary.daily.actTotal,
+      dailyCashTotal: summary.daily.cash,
+      dailyTransferTotal: summary.daily.transfer,
+      dailyQrTotal: summary.daily.qr,
+      dailyCardTotal: summary.daily.card,
+      dailyRefundTotal: summary.daily.refund,
+      // 📅 ບັນຊີເງິນການຈ່ອງ (Booking Account)
+      bookingTotal: summary.booking.total,
+      bookingCashTotal: summary.booking.cash,
+      bookingTransferTotal: summary.booking.transfer,
+      bookingQrTotal: summary.booking.qr,
+      bookingCardTotal: summary.booking.card,
+      bookingRefundTotal: summary.booking.refund,
+      includeBookingCashInDrawer,
       expectedCash: summary.expectedCashInDrawer,
       countedCash: countedCashNum,
       difference: diff,
@@ -121,15 +327,30 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
     };
 
     const saved = addShiftClose ? addShiftClose(record) : record;
+    toast('🔒 ປິດກະ ແລະ ບັນທຶກແຍກບັນຊີເງິນວັນ / ເງິນການຈ່ອງ ສຳເລັດ!', 'success');
     if (onShiftClosed) {
-      onShiftClosed(saved);
+      onShiftClosed(saved, targetDate);
+    } else {
+      setIsClosedSuccess(saved);
     }
-    toast('✅ ປິດກະ ແລະ ບັນທຶກຍອດເງິນປະຈຳວັນສຳເລັດແລ້ວ!', 'success');
-    setIsClosedSuccess(saved);
+  };
+
+  const handleReopenShift = () => {
+    if (reopenShift) reopenShift(targetDate);
+    toast(`🔓 ເປີດກະແຄັດເຊຍວັນທີ ${formatDate(targetDate)} ແລ້ວ!`, 'success');
+    onShiftReopened?.(targetDate);
+    onClose?.();
   };
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const getRoomLabel = (b) => {
+    const rm = rooms.find(r => r.id === b.roomId);
+    return b.groupRooms?.length > 1
+      ? b.groupRooms.map(g => g.number).join(', ')
+      : (rm?.number || b.roomNumber || b.roomId);
   };
 
   if (isClosedSuccess) {
@@ -167,8 +388,16 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                 <strong>{formatDateTime(rec.closedAt || new Date().toISOString())}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px dashed #cbd5e1', fontSize: '0.9rem' }}>
-                <span style={{ color: '#64748b' }}>ຍອດຮັບລວມທັງໝົດ:</span>
-                <strong style={{ color: '#15803d', fontSize: '1.05rem' }}>{formatCurrency(rec.grandTotal || summary.grandTotal)}</strong>
+                <span style={{ color: '#15803d', fontWeight: 700 }}>☀️ ຍອດບັນຊີເງິນວັນ (Daily):</span>
+                <strong style={{ color: '#15803d', fontSize: '1rem' }}>{formatCurrency(rec.dailyTotal ?? summary.daily.total)}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px dashed #cbd5e1', fontSize: '0.9rem' }}>
+                <span style={{ color: '#1d4ed8', fontWeight: 700 }}>📅 ຍອດບັນຊີເງິນການຈ່ອງ (Booking):</span>
+                <strong style={{ color: '#1d4ed8', fontSize: '1rem' }}>{formatCurrency(rec.bookingTotal ?? summary.booking.total)}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px dashed #cbd5e1', fontSize: '0.9rem' }}>
+                <span style={{ color: '#64748b' }}>ຍອດຮັບລວມທັງໝົດ (ທຸກບັນຊີ):</span>
+                <strong style={{ color: '#0f172a', fontSize: '1.05rem' }}>{formatCurrency(rec.grandTotal ?? summary.grandTotal)}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px dashed #cbd5e1', fontSize: '0.9rem' }}>
                 <span style={{ color: '#64748b' }}>ເງິນສົດນັບຕົວຈິງໃນລິ້ນຊັກ:</span>
@@ -219,16 +448,16 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
       <div
         className="modal modal-lg"
         onClick={e => e.stopPropagation()}
-        style={{ maxWidth: '820px', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}
+        style={{ maxWidth: '860px', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}
       >
         {/* Modal Header */}
         <div className="modal-header" style={{ borderBottom: '1px solid var(--border)', padding: '16px 20px' }}>
           <div>
-            <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.25rem' }}>
+            <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.2rem' }}>
               <span>🔒 ປິດກະ & ໄລ່ເງິນປະຈຳວັນ (Daily Shift Closing)</span>
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              ວັນທີ: <strong>{formatDate(targetDate)}</strong> · ພະນັກງານ: <strong>{currentUser?.name || 'Cashier'}</strong>
+              ວັນທີ: <strong>{formatDate(targetDate)}</strong> · ພະນັກງານ: <strong>{currentUser?.name || 'Cashier'}</strong> · ແຍກບັນຊີເງິນວັນ ແລະ ເງິນການຈ່ອງ
             </div>
           </div>
           <button className="modal-close" onClick={onClose}>✕</button>
@@ -236,37 +465,6 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
 
         {/* Modal Body */}
         <div className="modal-body" style={{ overflowY: 'auto', padding: '20px' }}>
-          {isClosedSuccess && (
-            <div style={{
-              background: '#ecfdf5',
-              border: '1px solid #86efac',
-              borderRadius: 'var(--radius)',
-              padding: '14px 18px',
-              marginBottom: '18px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
-            }}>
-              <div>
-                <div style={{ fontWeight: 800, color: '#15803d', fontSize: '1rem' }}>
-                  ✅ ປິດກະ ແລະ ບັນທຶກຍອດເງິນປະຈຳວັນຮຽບຮ້ອຍແລ້ວ!
-                </div>
-                <div style={{ fontSize: '0.8rem', color: '#166534', marginTop: '2px' }}>
-                  ທ່ານສາມາດກົດ <strong>ພິມໃບສະຫຼຸບປິດກະ (Print Shift Report)</strong> ເພື່ອສົ່ງໃຫ້ຫົວໜ້າ ຫຼື ບັນຊີໄດ້
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handlePrint}
-                style={{ whiteSpace: 'nowrap', fontWeight: 800 }}
-              >
-                🖨️ ພິມໃບປິດກະ
-              </button>
-            </div>
-          )}
-
           {/* Printable Report Section */}
           <div id="shift-close-printable" className="shift-printable" style={{
             background: 'var(--bg-card2)',
@@ -281,7 +479,7 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                 {hotelInfo?.name || 'ຣີສອດຕາດຟານ'}
               </div>
               <div style={{ fontSize: '0.88rem', fontWeight: 700, marginTop: '2px' }}>
-                ໃບສະຫຼຸບປິດກະ & ໄລ່ເງິນປະຈຳວັນ (Daily Cashier Shift Report)
+                ໃບສະຫຼຸບປິດກະ & ໄລ່ເງິນປະຈຳວັນ (ແຍກບັນຊີເງິນວັນ / ເງິນການຈ່ອງ)
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '4px' }}>
                 ວັນທີ: {formatDate(targetDate)} · ເວລາພິມ: {formatDateTime(new Date().toISOString())}
@@ -291,56 +489,58 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
               </div>
             </div>
 
-            {/* Total Grand Revenue Cards */}
+            {/* ☀️ ບັນຊີ 1: ເງິນວັນ (Daily Sales Account) */}
+            <AccountMethodCards
+              accent={{ bg: '#f0fdf4', border: '#86efac', titleColor: '#15803d', badgeBg: '#dcfce7' }}
+              title="☀️ ບັນຊີ 1: ເງິນວັນ (Daily Sales Account)"
+              badgeText="ຂາຍຫ້ອງໜ້າຮ້ານ / Check-in / Check-out / ກິດຈະກຳ"
+              total={summary.daily.total}
+              billCountLabel={`${summary.daily.billCount} ລາຍການບິນ`}
+              cash={summary.daily.cash}
+              cashSub="ຕ້ອງມີໃນລິ້ນຊັກປະຈຳວັນ"
+              transferQr={summary.daily.transfer + summary.daily.qr}
+              transferSub="ເຂົ້າບັນຊີລາຍວັນ"
+              card={summary.daily.card}
+              refund={summary.daily.refund}
+            />
+
+            {/* 📅 ບັນຊີ 2: ເງິນການຈ່ອງ (Booking Account) */}
+            <AccountMethodCards
+              accent={{ bg: '#eff6ff', border: '#93c5fd', titleColor: '#1d4ed8', badgeBg: '#dbeafe' }}
+              title="📅 ບັນຊີ 2: ເງິນການຈ່ອງ (Booking Account)"
+              badgeText="🔒 ແຍກເຂົ້າບັນຊີເງິນຈ່ອງ (ບໍ່ປົນກັບເງິນວັນ)"
+              total={summary.booking.total}
+              billCountLabel={`${summary.booking.billCount} ລາຍການຈອງ`}
+              cash={summary.booking.cash}
+              cashSub="ເກັບແຍກເຂົ້າບັນຊີຈ່ອງ"
+              transferQr={summary.booking.transfer + summary.booking.qr}
+              transferSub="ເຂົ້າບັນຊີເງິນຈ່ອງ"
+              card={summary.booking.card}
+              refund={summary.booking.refund}
+            />
+
+            {/* Combined Grand Summary Bar */}
             <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-              gap: '10px',
+              background: '#f8fafc',
+              border: '1px solid #cbd5e1',
+              borderRadius: '10px',
+              padding: '10px 14px',
               marginBottom: '16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              fontSize: '0.84rem',
             }}>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '10px 14px', borderRadius: '8px' }}>
-                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>💰 ລາຍຮັບລວມທັງໝົດ</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--primary)', marginTop: '2px' }}>
-                  {formatCurrency(summary.grandTotal)}
-                </div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                  {summary.billCount} ລາຍການບິນ
-                </div>
-              </div>
-
-              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 14px', borderRadius: '8px' }}>
-                <div style={{ fontSize: '0.74rem', color: '#166534' }}>💵 ເງິນສົດ (Cash)</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#15803d', marginTop: '2px' }}>
-                  {formatCurrency(summary.cashTotal)}
-                </div>
-                <div style={{ fontSize: '0.7rem', color: '#166534' }}>ຕ້ອງມີໃນລິ້ນຊັກ</div>
-              </div>
-
-              <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '10px 14px', borderRadius: '8px' }}>
-                <div style={{ fontSize: '0.74rem', color: '#1e40af' }}>📲 ເງິນໂອນ / QR</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#2563eb', marginTop: '2px' }}>
-                  {formatCurrency(summary.transferTotal + summary.qrTotal)}
-                </div>
-                <div style={{ fontSize: '0.7rem', color: '#1e40af' }}>ເຂົ້າບັນຊີທະນາຄານ</div>
-              </div>
-
-              <div style={{ background: '#faf5ff', border: '1px solid #e9d5ff', padding: '10px 14px', borderRadius: '8px' }}>
-                <div style={{ fontSize: '0.74rem', color: '#6b21a8' }}>💳 ບັດຮູດ (Card)</div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#7e22ce', marginTop: '2px' }}>
-                  {formatCurrency(summary.cardTotal)}
-                </div>
-                <div style={{ fontSize: '0.7rem', color: '#6b21a8' }}>EDC Terminal</div>
-              </div>
-
-              {summary.refundTotal > 0 && (
-                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '10px 14px', borderRadius: '8px' }}>
-                  <div style={{ fontSize: '0.74rem', color: '#991b1b' }}>↩️ ຄືນເງິນລູກຄ້າ (Refunds)</div>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#b91c1c', marginTop: '2px' }}>
-                    − {formatCurrency(summary.refundTotal)}
-                  </div>
-                  <div style={{ fontSize: '0.7rem', color: '#991b1b' }}>ຫັກອອກຈາກຍອດຮັບແລ້ວ</div>
-                </div>
-              )}
+              <span style={{ fontWeight: 700, color: '#334155' }}>
+                📊 ສະຫຼຸບລວມທຸກບັນຊີ ({summary.billCount} ບິນ):
+                {' '}☀️ ເງິນວັນ <strong>{formatCurrency(summary.daily.total)}</strong>
+                {' + '}📅 ເງິນການຈ່ອງ <strong>{formatCurrency(summary.booking.total)}</strong>
+              </span>
+              <span style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--primary)' }}>
+                ລວມທັງໝົດ: {formatCurrency(summary.grandTotal)}
+              </span>
             </div>
 
             {/* Shift Cash Balancing Calculator Table */}
@@ -351,8 +551,18 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
               padding: '14px 16px',
               marginBottom: '16px',
             }}>
-              <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--primary)', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>⚖️ ຕາຕະລາງກວດໄລ່ເງິນສົດ (Cash Reconciliation)</span>
+              <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--primary)', marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <span>⚖️ ຕາຕະລາງກວດໄລ່ເງິນສົດໃນລິ້ນຊັກ (Cash Reconciliation)</span>
+                {summary.booking.cash !== 0 && (
+                  <label style={{ fontSize: '0.76rem', fontWeight: 600, color: '#1e40af', display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={includeBookingCashInDrawer}
+                      onChange={e => setIncludeBookingCashInDrawer(e.target.checked)}
+                    />
+                    ລວມເງິນສົດການຈ່ອງ ({formatCurrency(summary.booking.cash)}) ໃນລິ້ນຊັກດຽວກັນ
+                  </label>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -371,13 +581,36 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                 </div>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.78rem' }}>
-                    2. ເງິນສົດຮັບຈາກການຂາຍມື້ນີ້
+                    2. ເງິນສົດບັນຊີເງິນວັນ (Daily Cash)
                   </label>
                   <div style={{ padding: '8px 12px', background: '#fff', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', fontWeight: 800, color: '#15803d' }}>
-                    + {formatCurrency(summary.cashTotal)}
+                    + {formatCurrency(summary.daily.cash)}
                   </div>
                 </div>
               </div>
+
+              {summary.booking.cash !== 0 && (
+                <div style={{
+                  marginTop: '10px',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  fontSize: '0.78rem',
+                  color: '#1e40af',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '6px',
+                }}>
+                  <span>
+                    📅 <strong>ເງິນສົດຈາກການຈ່ອງ (Booking Cash):</strong>{' '}
+                    {includeBookingCashInDrawer ? 'ລວມໄວ້ໃນຍອດລິ້ນຊັກດ້ານລຸ່ມແລ້ວ' : 'ແຍກເກັບເຂົ້າບັນຊີເງິນຈ່ອງຕ່າງຫາກ (ບໍ່ລວມໃນລິ້ນຊັກເງິນວັນ)'}
+                  </span>
+                  <strong>{formatCurrency(summary.booking.cash)}</strong>
+                </div>
+              )}
 
               <div style={{
                 marginTop: '12px',
@@ -390,7 +623,7 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
               }}>
                 <div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    👉 ຍອດເງິນສົດທີ່ຄວນມີໃນລິ້ນຊັກ (System Expected):
+                    👉 ຍອດເງິນສົດທີ່ຄວນມີໃນລິ້ນຊັກ ({includeBookingCashInDrawer ? 'ລວມເງິນວັນ + ຈ່ອງ' : 'ສະເພາະເງິນວັນ'}):
                   </div>
                   <div style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--primary)' }}>
                     {formatCurrency(summary.expectedCashInDrawer)}
@@ -440,78 +673,76 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                   className="form-input"
                   value={notes}
                   onChange={e => setNotes(e.target.value)}
-                  placeholder="ເຊັ່ນ: ເງິນທອນຄົບຖ້ວນ, ໂອນເງິນເຂົ້າບັນຊີເຈົ້າຂອງແລ້ວ..."
+                  placeholder="ເຊັ່ນ: ເງິນທອນຄົບຖ້ວນ, ໂອນເງິນວັນ ແລະ ແຍກບັນຊີເງິນຈ່ອງແລ້ວ..."
                 />
               </div>
             </div>
 
-            {/* Breakdown List */}
-            <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--primary)', marginBottom: '8px' }}>
-              📋 ລາຍການຂາຍຫ້ອງ ແລະ ໃບບິນລະອຽດ ({summary.billCount} ລາຍການ)
+            {/* Table 1: Daily Account Breakdown */}
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#15803d', marginBottom: '6px' }}>
+              ☀️ ຕາຕະລາງ 1: ລາຍການບັນຊີເງິນວັນ ({summary.daily.billCount} ລາຍການ)
             </div>
-            <div className="shift-table-wrap" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+            <div className="shift-table-wrap" style={{ border: '1px solid #86efac', borderRadius: 'var(--radius-sm)', marginBottom: '18px' }}>
               <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
-                <thead style={{ background: '#f8fafc', borderBottom: '2px solid var(--border)' }}>
+                <thead style={{ background: '#f0fdf4', borderBottom: '2px solid #86efac' }}>
                   <tr>
                     <th style={{ padding: '8px 10px', textAlign: 'left' }}>ລ/ດ</th>
                     <th style={{ padding: '8px 10px', textAlign: 'left' }}>ເລກບິນ / ຫ້ອງ</th>
                     <th style={{ padding: '8px 10px', textAlign: 'left' }}>ຊື່ລູກຄ້າ & ເບີໂທ</th>
                     <th style={{ padding: '8px 10px', textAlign: 'center' }}>ວັນທີພັກ</th>
                     <th style={{ padding: '8px 10px', textAlign: 'center' }}>ຊ່ອງທາງຈ່າຍ</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>ຍອດເງິນ (₭)</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>ຍອດເງິນວັນ (₭)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {summary.dayBookings.map((b, idx) => {
-                    const amt = b.dayPaid;
-                    const methods = b.dayMethods && b.dayMethods.length ? b.dayMethods : ['cash'];
-                    return (
-                      <tr key={b.id} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#fff' : '#fafaf9' }}>
-                        <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{idx + 1}</td>
-                        <td style={{ padding: '8px 10px', fontWeight: 800 }}>
-                          <div>{b.id}</div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--primary-light)', fontWeight: 600 }}>
-                            🏨 ຫ້ອງ {b.roomNumber || b.roomId}
-                          </div>
-                        </td>
-                        <td style={{ padding: '8px 10px' }}>
-                          <div style={{ fontWeight: 700 }}>{b.guestName || 'ລູກຄ້າ Walk-in'}</div>
-                          {b.guestPhone && (
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>📞 {b.guestPhone}</div>
-                          )}
-                        </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'center', fontSize: '0.75rem' }}>
-                          <div>{b.checkIn} ຫາ {b.checkOut}</div>
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
-                            ({b.status === 'checked_in' ? 'ກຳລັງພັກ' : b.status === 'checked_out' ? 'ອອກແລ້ວ' : b.status === 'cancelled' ? 'ຍົກເລີກ' : b.status === 'no_show' ? 'No-Show' : 'ຈອງແລ້ວ'})
-                          </div>
-                        </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'center' }}>
-                          {methods.map(method => (
+                  {summary.daily.roomItems.map((b, idx) => (
+                    <tr key={`d-${b.id}`} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#fff' : '#fafaf9' }}>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px 10px', fontWeight: 800 }}>
+                        <div>{b.id}</div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--primary-light)', fontWeight: 600 }}>
+                          🏨 ຫ້ອງ {getRoomLabel(b)}
+                        </div>
+                      </td>
+                      <td style={{ padding: '8px 10px' }}>
+                        <div style={{ fontWeight: 700 }}>{b.guestName || 'ລູກຄ້າ Walk-in'}</div>
+                        {b.guestPhone && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>📞 {b.guestPhone}</div>
+                        )}
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'center', fontSize: '0.75rem' }}>
+                        <div>{b.checkIn} ຫາ {b.checkOut}</div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                          ({STATUS_LABEL[b.status] || b.status})
+                        </div>
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                        {b.accMethods.map(method => {
+                          const badge = METHOD_BADGE[method] || METHOD_BADGE.cash;
+                          return (
                             <span key={method} style={{
                               display: 'inline-block', margin: '1px 2px',
                               padding: '3px 8px', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 700,
-                              background: method === 'cash' ? '#dcfce7' : method === 'transfer' ? '#dbeafe' : method === 'qr' ? '#fef3c7' : '#f3e8ff',
-                              color: method === 'cash' ? '#166534' : method === 'transfer' ? '#1e40af' : method === 'qr' ? '#92400e' : '#6b21a8'
+                              background: badge.bg, color: badge.color,
                             }}>
-                              {method === 'cash' ? '💵 ເງິນສົດ' : method === 'transfer' ? '📲 ເງິນໂອນ' : method === 'qr' ? '📱 QR Code' : '💳 ບັດ'}
+                              {badge.label}
                             </span>
-                          ))}
-                        </td>
-                        <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: amt < 0 ? '#b91c1c' : 'var(--primary)', fontSize: '0.88rem' }}>
-                          {formatCurrency(amt)}
-                          {b.dayRefund > 0 && (
-                            <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#b91c1c' }}>
-                              (ຄືນເງິນ {formatCurrency(b.dayRefund)})
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {summary.dayActs.map((a, idx) => (
+                          );
+                        })}
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: b.paidInAcc < 0 ? '#b91c1c' : '#15803d', fontSize: '0.88rem' }}>
+                        {formatCurrency(b.paidInAcc)}
+                        {b.refundInAcc > 0 && (
+                          <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#b91c1c' }}>
+                            (ຄືນເງິນ {formatCurrency(b.refundInAcc)})
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {summary.daily.actItems.map((a, idx) => (
                     <tr key={a.id} style={{ borderBottom: '1px solid #e2e8f0', background: '#fffbeb' }}>
-                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{summary.dayBookings.length + idx + 1}</td>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{summary.daily.roomItems.length + idx + 1}</td>
                       <td style={{ padding: '8px 10px', fontWeight: 800 }}>
                         <div>🎟️ {a.id}</div>
                         <div style={{ fontSize: '0.74rem', color: '#b45309' }}>ປີ້ກິດຈະກຳ</div>
@@ -533,14 +764,111 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                       </td>
                     </tr>
                   ))}
-                  {summary.billCount === 0 && (
+                  {summary.daily.billCount === 0 && (
                     <tr>
-                      <td colSpan="6" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        ບໍ່ພົບລາຍການຂາຍຫ້ອງ ຫຼື ບິນໃນວັນທີ {formatDate(targetDate)}
+                      <td colSpan="6" style={{ padding: '18px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        ບໍ່ມີລາຍການບັນຊີເງິນວັນໃນວັນທີ {formatDate(targetDate)}
                       </td>
                     </tr>
                   )}
                 </tbody>
+                {summary.daily.billCount > 0 && (
+                  <tfoot>
+                    <tr style={{ background: '#f0fdf4', borderTop: '2px solid #86efac', fontWeight: 800 }}>
+                      <td colSpan="5" style={{ padding: '8px 10px', textAlign: 'right', color: '#166534' }}>
+                        ລວມບັນຊີເງິນວັນ:
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right', color: '#15803d', fontSize: '0.92rem' }}>
+                        {formatCurrency(summary.daily.total)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+
+            {/* Table 2: Booking Account Breakdown */}
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#1d4ed8', marginBottom: '6px' }}>
+              📅 ຕາຕະລາງ 2: ລາຍການບັນຊີເງິນການຈ່ອງ ({summary.booking.billCount} ລາຍການ — ແຍກບັນຊີຕ່າງຫາກ)
+            </div>
+            <div className="shift-table-wrap" style={{ border: '1px solid #93c5fd', borderRadius: 'var(--radius-sm)' }}>
+              <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
+                <thead style={{ background: '#eff6ff', borderBottom: '2px solid #93c5fd' }}>
+                  <tr>
+                    <th style={{ padding: '8px 10px', textAlign: 'left' }}>ລ/ດ</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left' }}>ເລກບິນຈອງ / ຫ້ອງ</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'left' }}>ຊື່ລູກຄ້າ & ເບີໂທ</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'center' }}>ວັນທີຈອງເຂົ້າພັກ</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'center' }}>ຊ່ອງທາງຈ່າຍ</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right' }}>ຍອດເງິນຈ່ອງ (₭)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.booking.items.map((b, idx) => (
+                    <tr key={`b-${b.id}`} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#fff' : '#f8fafc' }}>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px 10px', fontWeight: 800 }}>
+                        <div style={{ color: '#1d4ed8' }}>{b.id}</div>
+                        <div style={{ fontSize: '0.74rem', color: '#3b82f6', fontWeight: 600 }}>
+                          🏨 ຫ້ອງ {getRoomLabel(b)}
+                        </div>
+                      </td>
+                      <td style={{ padding: '8px 10px' }}>
+                        <div style={{ fontWeight: 700 }}>{b.guestName || 'ລູກຄ້າຈອງ'}</div>
+                        {b.guestPhone && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>📞 {b.guestPhone}</div>
+                        )}
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'center', fontSize: '0.75rem' }}>
+                        <div>{b.checkIn} ຫາ {b.checkOut}</div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                          ({STATUS_LABEL[b.status] || b.status})
+                        </div>
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'center' }}>
+                        {b.accMethods.map(method => {
+                          const badge = METHOD_BADGE[method] || METHOD_BADGE.cash;
+                          return (
+                            <span key={method} style={{
+                              display: 'inline-block', margin: '1px 2px',
+                              padding: '3px 8px', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 700,
+                              background: badge.bg, color: badge.color,
+                            }}>
+                              {badge.label}
+                            </span>
+                          );
+                        })}
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: b.paidInAcc < 0 ? '#b91c1c' : '#1d4ed8', fontSize: '0.88rem' }}>
+                        {formatCurrency(b.paidInAcc)}
+                        {b.refundInAcc > 0 && (
+                          <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#b91c1c' }}>
+                            (ຄືນເງິນຈ່ອງ {formatCurrency(b.refundInAcc)})
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {summary.booking.billCount === 0 && (
+                    <tr>
+                      <td colSpan="6" style={{ padding: '18px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        ບໍ່ມີລາຍການເງິນການຈ່ອງໃນວັນທີ {formatDate(targetDate)}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {summary.booking.billCount > 0 && (
+                  <tfoot>
+                    <tr style={{ background: '#eff6ff', borderTop: '2px solid #93c5fd', fontWeight: 800 }}>
+                      <td colSpan="5" style={{ padding: '8px 10px', textAlign: 'right', color: '#1e40af' }}>
+                        ລວມບັນຊີເງິນການຈ່ອງ:
+                      </td>
+                      <td style={{ padding: '8px 10px', textAlign: 'right', color: '#1d4ed8', fontSize: '0.92rem' }}>
+                        {formatCurrency(summary.booking.total)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
 
@@ -569,7 +897,7 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
               <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
                 📜 ປະຫວັດການປິດກະທີ່ຜ່ານມາ ({savedRecords.length})
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '140px', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '160px', overflowY: 'auto' }}>
                 {savedRecords.slice(0, 5).map(rec => (
                   <div
                     key={rec.id}
@@ -582,16 +910,37 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       fontSize: '0.78rem',
+                      gap: '10px',
                     }}
                   >
                     <div>
-                      <strong>{formatDate(rec.date)}</strong> · ປິດໂດຍ: {rec.closedBy} · {formatDateTime(rec.closedAt)}
-                      <div style={{ color: 'var(--text-muted)' }}>
-                        ຍອດລວມ: {formatCurrency(rec.grandTotal)} | ເງິນສົດ: {formatCurrency(rec.cashTotal)}
+                      <strong>{formatDate(rec.date)}</strong>{' '}
+                      <span style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        padding: '1px 6px',
+                        borderRadius: '4px',
+                        background: rec.status === 'reopened' ? '#fef3c7' : '#dcfce7',
+                        color: rec.status === 'reopened' ? '#92400e' : '#166534',
+                      }}>
+                        {rec.status === 'reopened' ? '🔓 ເປີດຄືນແລ້ວ' : '🔒 ປິດຢູ່'}
+                      </span>{' '}
+                      · ປິດໂດຍ: {rec.closedBy} · {formatDateTime(rec.closedAt)}
+                      <div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {rec.dailyTotal !== undefined ? (
+                          <>
+                            ☀️ ເງິນວັນ: <strong style={{ color: '#15803d' }}>{formatCurrency(rec.dailyTotal)}</strong>
+                            {' | '}📅 ເງິນຈ່ອງ: <strong style={{ color: '#1d4ed8' }}>{formatCurrency(rec.bookingTotal || 0)}</strong>
+                            {' | '}ລວມ: {formatCurrency(rec.grandTotal)}
+                          </>
+                        ) : (
+                          <>ຍອດລວມ: {formatCurrency(rec.grandTotal)} | ເງິນສົດ: {formatCurrency(rec.cashTotal)}</>
+                        )}
                       </div>
                     </div>
                     <span style={{
                       fontWeight: 800,
+                      whiteSpace: 'nowrap',
                       color: rec.difference === 0 ? '#15803d' : rec.difference < 0 ? '#b91c1c' : '#1d4ed8'
                     }}>
                       {rec.difference === 0 ? '✓ ຄົບຖ້ວນ' : `ຜົນຕ່າງ: ${formatCurrency(rec.difference)}`}
@@ -608,7 +957,7 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             ✕ ປິດໜ້າຕ່າງ
           </button>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-outline-primary"
@@ -616,14 +965,25 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
             >
               🖨️ ພິມໃບສະຫຼຸບປິດກະ
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ fontWeight: 800, background: '#15803d' }}
-              onClick={handleConfirmCloseShift}
-            >
-              🔒 ຢືນຢັນປິດກະ & ບັນທຶກຍອດເງິນ
-            </button>
+            {activeClosedRecord ? (
+              <button
+                type="button"
+                className="btn btn-warning"
+                style={{ fontWeight: 800 }}
+                onClick={handleReopenShift}
+              >
+                🔓 ເປີດກະຂາຍຫ້ອງໃໝ່ (Reopen Shift)
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ fontWeight: 800, background: '#15803d' }}
+                onClick={handleConfirmCloseShift}
+              >
+                🔒 ຢືນຢັນປິດກະ & ບັນທຶກຍອດເງິນ
+              </button>
+            )}
           </div>
         </div>
       </div>
