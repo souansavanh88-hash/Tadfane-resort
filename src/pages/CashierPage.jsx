@@ -12,11 +12,17 @@ import {
   formatCurrency,
   sortRoomsByNumber,
   formatDate,
+  formatDateTime,
   daysBetween,
   todayStr,
   addDays,
 } from '../data/initialData';
-import PrintReceipt from '../components/PrintReceipt';
+import { DailyLedgerSheet } from '../components/RoomTableViews';
+import PrintReceipt, { printReceiptFromDom } from '../components/PrintReceipt';
+import PrintBreakfastVoucher, {
+  printBreakfastDirectly,
+  openBreakfastPrintWindow,
+} from '../components/PrintBreakfastVoucher';
 import CheckInModal from '../components/CheckInModal';
 import CheckOutModal from '../components/CheckOutModal';
 import CheckInRegistrationModal from '../components/CheckInRegistrationModal';
@@ -79,6 +85,8 @@ export default function CashierPage({ navigate }) {
     bookings,
     activitySales,
     shiftCloses,
+    reopenShift,
+    isShiftClosedOnDate,
     quoteStay,
     getBookingPayments,
     getRoomStatusOnDate,
@@ -87,6 +95,8 @@ export default function CashierPage({ navigate }) {
     cancelBooking,
     markClean,
     confirmBooking,
+    addDiscountVoucher,
+    hotelInfo,
     lang,
   } = useHotel();
   const { currentUser } = useAuth();
@@ -141,11 +151,18 @@ export default function CashierPage({ navigate }) {
   const [cancelTargetBooking, setCancelTargetBooking] = useState(null);
   const [showShiftCloseModal, setShowShiftCloseModal] = useState(false);
   const [showCashierSelfEntry, setShowCashierSelfEntry] = useState(false);
+  const [breakfastModalVoucher, setBreakfastModalVoucher] = useState(null);
   const [shiftRefresh, setRefreshShift] = useState(0);
 
   const closedShiftForDate = useMemo(() => {
-    return (shiftCloses || []).find(s => s.date === viewDate) || null;
-  }, [viewDate, shiftCloses]);
+    if (isShiftClosedOnDate) return isShiftClosedOnDate(viewDate);
+    return (shiftCloses || []).find(s => s.date === viewDate && s.status !== 'reopened') || null;
+  }, [viewDate, shiftCloses, isShiftClosedOnDate]);
+
+  const closedShiftToday = useMemo(() => {
+    if (isShiftClosedOnDate) return isShiftClosedOnDate(today);
+    return (shiftCloses || []).find(s => s.date === today && s.status !== 'reopened') || null;
+  }, [today, shiftCloses, isShiftClosedOnDate]);
 
   const roomEntries = useMemo(() => {
     return sortRoomsByNumber(rooms).map(room => {
@@ -247,11 +264,12 @@ export default function CashierPage({ navigate }) {
       .filter(b => !['cancelled', 'no_show'].includes(b.status))
       .filter(b => {
         if (!q) return true;
-        return `${b.id} ${b.guestName} ${b.roomId} ${b.guestPhone || ''}`.toLowerCase().includes(q);
+        const rmNum = rooms.find(r => r.id === b.roomId)?.number || b.roomNumber || '';
+        return `${b.id} ${b.guestName} ${rmNum} ${b.roomId} ${b.guestPhone || ''}`.toLowerCase().includes(q);
       })
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
       .slice(0, 25);
-  }, [bookings, billSearch]);
+  }, [bookings, billSearch, rooms]);
 
   const setNightsCount = (n) => {
     const clamped = Math.max(1, Math.min(30, n));
@@ -269,6 +287,7 @@ export default function CashierPage({ navigate }) {
       const base = isToday ? today : viewDate;
       setCheckInDate(base);
       setCheckOutDate(addDays(base, nights));
+      setGuestCount(entry.room?.capacity || 2);
     }
   };
 
@@ -290,7 +309,12 @@ export default function CashierPage({ navigate }) {
     setCheckInDate(viewDate);
     setCheckOutDate(addDays(viewDate, 1));
     const nextAvail = rooms.find(r => !excluded.includes(r.id) && isRoomAvailableForDates(r.id, viewDate, addDays(viewDate, 1)));
-    if (nextAvail) setSelectedRoomId(nextAvail.id);
+    if (nextAvail) {
+      setSelectedRoomId(nextAvail.id);
+      setGuestCount(nextAvail.capacity || 2);
+    } else {
+      setGuestCount(2);
+    }
   };
 
   const handleCompleteSale = (e) => {
@@ -332,6 +356,7 @@ export default function CashierPage({ navigate }) {
           number: r.number,
           type: r.type,
           price: r.price,
+          capacity: r.capacity || 2,
           nights,
           subtotal: r.price * nights,
         }))
@@ -358,6 +383,7 @@ export default function CashierPage({ navigate }) {
           guestNationality: guestNationality || 'ລາວ',
           guestCount: Number(guestCount) || 1,
           roomId: rm.id,
+          roomNumber: rm.number,
           checkIn: checkInDate,
           checkOut: checkOutDate,
           nights,
@@ -433,11 +459,108 @@ export default function CashierPage({ navigate }) {
     });
   };
 
+  const getBookingPax = (booking, roomObj = null) => {
+    const adults = Number(booking?.adults || 0);
+    const children = Number(booking?.children || 0);
+    if (adults + children > 0) return adults + children;
+    if (Number(booking?.guestCount) > 0) return Number(booking.guestCount);
+    return Number(roomObj?.capacity) > 0 ? Number(roomObj.capacity) : 2;
+  };
+
+  const handleQuickIssueBreakfast = (booking, roomObj) => {
+    const pax = getBookingPax(booking, roomObj);
+    const v = addDiscountVoucher({
+      voucherKind: 'breakfast',
+      bookingId: booking?.id || null,
+      roomNumber: roomObj?.number || booking?.roomId || '',
+      guestName: booking?.guestName || '',
+      guestPhone: booking?.guestPhone && booking.guestPhone !== '-' ? booking.guestPhone : '',
+      paxCount: pax,
+      category: 'bf_standard',
+      categoryLabel: 'ອາຫານເຊົ້າ (Breakfast)',
+      serveTime: '07:00 - 10:00',
+      discountType: 'breakfast',
+      amount: 0,
+      percentValue: 0,
+      description: '',
+      validUntil: today,
+    });
+    setBreakfastModalVoucher(v);
+    toast(L(`✅ ອອກບິນອາຫານເຊົ້າ ${pax} ໃບ ສຳເລັດ`, `✅ Issued ${pax} breakfast voucher(s)`), 'success');
+  };
+
   const showRoomStatusActions = selectedRoom && selectedStatus !== 'available';
 
   return (
     <div className="page-container">
-      <div className="cashier-pos-layout">
+      {closedShiftToday ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div
+            className="card"
+            style={{
+              padding: '18px 20px',
+              background: '#fef2f2',
+              border: '2px solid #fca5a5',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{ fontSize: '2rem' }}>🔒</div>
+              <div>
+                <div style={{ fontSize: '1.08rem', fontWeight: 900, color: '#991b1b' }}>
+                  {L(
+                    `ກະແຄັດເຊຍວັນທີ ${formatDate(closedShiftToday.date)} ປິດກະແລ້ວ`,
+                    `Cashier Shift Closed for ${formatDate(closedShiftToday.date)}`
+                  )}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: '#b91c1c', marginTop: '2px' }}>
+                  {L(
+                    `ປິດໂດຍ: ${closedShiftToday.closedBy || 'Cashier'} · ເວລາ: ${formatDateTime(closedShiftToday.closedAt)} — ປິດໜ້າຂາຍແຄັດເຊຍຈົນກວ່າຈະເປີດກະໃໝ່`,
+                    `Closed by: ${closedShiftToday.closedBy || 'Cashier'} at ${formatDateTime(closedShiftToday.closedAt)} — Cashier sales locked until reopened`
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontWeight: 700 }}
+                onClick={() => setShowShiftCloseModal(true)}
+              >
+                🖨️ {L('ເບິ່ງ / ພິມໃບສະຫຼຸບປິດກະ', 'View / Print Shift Report')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-lg"
+                style={{ fontWeight: 800, background: '#15803d', color: '#fff', border: 'none' }}
+                onClick={() => {
+                  reopenShift(closedShiftToday.date);
+                  toast(L(`🔓 ເປີດກະແຄັດເຊຍວັນທີ ${formatDate(closedShiftToday.date)} ແລ້ວ!`, '🔓 Shift reopened!'), 'success');
+                }}
+              >
+                🔓 {L('ເປີດກະຂາຍຫ້ອງໃໝ່ (Reopen Shift)', 'Reopen Shift')}
+              </button>
+            </div>
+          </div>
+
+          <DailyLedgerSheet
+            rooms={rooms}
+            bookings={bookings}
+            getRoomStatusOnDate={getRoomStatusOnDate}
+            hotelInfo={hotelInfo}
+            isOwnerOrReception={false}
+            initialFocus={{ date: closedShiftToday.date, ts: 0 }}
+            onOpenRoom={() => navigate?.('booking', { date: closedShiftToday.date, viewMode: 'daily_sheet' })}
+          />
+        </div>
+      ) : (
+        <div className="cashier-pos-layout">
         {/* LEFT COLUMN: Clean 24-Room Grid or Bills Tab */}
         <div className="card" style={{ padding: '14px 16px', minWidth: 0 }}>
           {/* Compact Top Tabs + Date + Daily Total */}
@@ -555,9 +678,20 @@ export default function CashierPage({ navigate }) {
                 </button>
               )}
               {navigate && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('booking')}>
-                  📋 {L('ຕາຕະລາງ 1..31', 'Sheet 1..31')}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ background: '#ea580c', color: '#fff', fontWeight: 700 }}
+                    onClick={() => navigate('breakfast')}
+                    title="ໜ້າອອກບິນອາຫານເຊົ້າ"
+                  >
+                    🍳 {L('ບິນອາຫານເຊົ້າ', 'Breakfast')}
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('booking')}>
+                    📋 {L('ຕາຕະລາງ 1..31', 'Sheet 1..31')}
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -794,9 +928,21 @@ export default function CashierPage({ navigate }) {
                               {isEn ? (BOOKING_STATUS_EN[b.status] || b.status) : meta.label}
                             </td>
                             <td>
-                              <button type="button" className="btn btn-primary btn-sm" onClick={() => openExistingReceipt(b, rm)}>
-                                🖨️ {L('ພິມບິນ', 'Print')}
-                              </button>
+                              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                <button type="button" className="btn btn-primary btn-sm" onClick={() => openExistingReceipt(b, rm)}>
+                                  🖨️ {L('ພິມບິນ', 'Print')}
+                                </button>
+                                {b.status !== 'checked_out' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => setCancelTargetBooking(b)}
+                                    title={L('ຍົກເລີກບິນ / ຄືນຫ້ອງ', 'Cancel bill')}
+                                  >
+                                    ✕ {L('ຍົກເລີກ', 'Cancel')}
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -976,6 +1122,26 @@ export default function CashierPage({ navigate }) {
                     🖨️ {L('ພິມໃບບິນ (ລາວ + English)', 'Print Receipt (Lao + EN)')}
                   </button>
 
+                  {(selectedStatus === 'occupied' || selectedStatus === 'booked') && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{
+                        width: '100%',
+                        fontWeight: 700,
+                        background: '#fff7ed',
+                        color: '#c2410c',
+                        border: '1.5px solid #fdba74',
+                      }}
+                      onClick={() => handleQuickIssueBreakfast(selectedBooking, selectedRoom)}
+                    >
+                      🍳 {L(
+                        `ອອກບິນອາຫານເຊົ້າ (${getBookingPax(selectedBooking, selectedRoom)} ໃບ)`,
+                        `Breakfast Vouchers (${getBookingPax(selectedBooking, selectedRoom)})`
+                      )}
+                    </button>
+                  )}
+
                   {selectedStatus === 'occupied' && (
                     <button
                       type="button"
@@ -989,14 +1155,16 @@ export default function CashierPage({ navigate }) {
                     </button>
                   )}
 
-                  {selectedStatus === 'booked' && (
+                  {(selectedStatus === 'booked' || selectedStatus === 'occupied' || selectedStatus === 'waiting_checkin') && (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
                       style={{ width: '100%', marginTop: '4px' }}
                       onClick={() => setCancelTargetBooking(selectedBooking)}
                     >
-                      ✕ {L('ຍົກເລີກການຈອງ', 'Cancel Booking')}
+                      ✕ {selectedStatus === 'occupied'
+                        ? L('ຍົກເລີກບິນ / ຄືນຫ້ອງ', 'Cancel Stay & Refund')
+                        : L('ຍົກເລີກການຈອງ', 'Cancel Booking')}
                     </button>
                   )}
                 </>
@@ -1387,6 +1555,74 @@ export default function CashierPage({ navigate }) {
                   </div>
                 </div>
 
+                {/* Guest Count & Meal Vouchers Picker (Always visible for instant 2/3/4+ meal vouchers) */}
+                <div style={{
+                  background: '#fff7ed',
+                  border: '1px solid #fed7aa',
+                  borderRadius: '8px',
+                  padding: '7px 10px',
+                  marginBottom: '8px',
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px', gap: '6px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#9a3412' }}>
+                      👥 {L('ຈຳນວນຄົນນອນ (ອອກບິນອາຫານ):', 'Guests Sleeping (Meal Vouchers):')}
+                    </span>
+                    <span style={{
+                      fontSize: '0.71rem',
+                      fontWeight: 800,
+                      color: '#fff',
+                      background: '#ea580c',
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                    }}>
+                      🍽️ {L(`ບິນອາຫານ ${guestCount} ໃບ`, `${guestCount} Meal Voucher(s)`)}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                    {[1, 2, 3, 4].map(cnt => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setGuestCount(cnt)}
+                        style={{
+                          flex: 1,
+                          minWidth: '48px',
+                          padding: '5px 6px',
+                          borderRadius: '6px',
+                          border: guestCount === cnt ? '2px solid #ea580c' : '1px solid #fdba74',
+                          background: guestCount === cnt ? '#ea580c' : '#fff',
+                          color: guestCount === cnt ? '#fff' : '#9a3412',
+                          fontSize: '0.76rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {cnt} {L('ຄົນ', 'pax')}
+                      </button>
+                    ))}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginLeft: '2px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 8px', fontWeight: 800 }}
+                        onClick={() => setGuestCount(c => Math.max(1, Number(c || 1) - 1))}
+                        title={L('ຫຼຸດຈຳນວນຄົນ', 'Decrease guests')}
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 8px', fontWeight: 800 }}
+                        onClick={() => setGuestCount(c => Math.min(20, Number(c || 1) + 1))}
+                        title={L('ເພີ່ມຈຳນວນຄົນ', 'Increase guests')}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Optional Extras, Passport, Discount Collapsible */}
                 <div>
                   <button
@@ -1448,7 +1684,7 @@ export default function CashierPage({ navigate }) {
                         </div>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
                             🏷️ {L('ສ່ວນຫຼຸດ (₭):', 'Discount:')}
@@ -1462,19 +1698,6 @@ export default function CashierPage({ navigate }) {
                             value={discount}
                             onChange={(e) => setDiscount(e.target.value)}
                           />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
-                            👥 {L('ຈຳນວນແຂກ:', 'Guests:')}
-                          </label>
-                          <select
-                            className="form-select"
-                            style={{ padding: '5px 6px', fontSize: '0.8rem' }}
-                            value={guestCount}
-                            onChange={(e) => setGuestCount(Number(e.target.value))}
-                          >
-                            {[1, 2, 3, 4, 5, 6].map(c => <option key={c} value={c}>{c} {L('ຄົນ', 'pax')}</option>)}
-                          </select>
                         </div>
                         <div>
                           <label style={{ display: 'block', fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: '2px' }}>
@@ -1680,7 +1903,7 @@ export default function CashierPage({ navigate }) {
                       : `🟢 ${L('ຂາຍຫ້ອງເຂົ້າພັກເລີຍ & ປິ່ນໃບບິນ', 'Check-in Now & Print Bill')}`}
                   </span>
                   <span style={{ fontSize: '0.72rem', fontWeight: 500, opacity: 0.9 }}>
-                    {L(`(ຮັບເງິນ ${formatCurrency(dueNow)} + ອອກໃບບິນຮັບເງິນທັນທີ)`, `(Collect ${formatCurrency(dueNow)} + Print Receipt)`)}
+                    {L(`(ຮັບເງິນ ${formatCurrency(dueNow)} + ໃບບິນ & ບິນອາຫານ ${guestCount} ໃບ)`, `(Collect ${formatCurrency(dueNow)} + Receipt & ${guestCount} Meal Vouchers)`)}
                   </span>
                 </button>
               </div>
@@ -1688,6 +1911,7 @@ export default function CashierPage({ navigate }) {
           )}
         </div>
       </div>
+      )}
 
       {/* Receipt Preview & Print Modal */}
       {receiptModal && (
@@ -1726,7 +1950,7 @@ export default function CashierPage({ navigate }) {
               >
                 📱 {L('ໃຫ້ແຂກເຊັນຟອມ iPad', 'Open iPad Sign Form')}
               </button>
-              <button type="button" className="btn btn-primary btn-lg" onClick={() => window.print()}>
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => printReceiptFromDom()}>
                 🖨️ ພິມໃບບິນ / Print Receipt
               </button>
             </div>
@@ -1766,10 +1990,14 @@ export default function CashierPage({ navigate }) {
           mode="cancel"
           defaultReason={L('ຍົກເລີກຈາກໜ້າແຄັດເຊຍ', 'Cancelled at cashier')}
           onClose={() => setCancelTargetBooking(null)}
-          onDone={() => {
+          onDone={({ refundAmount } = {}) => {
             setCancelTargetBooking(null);
-            setSelectedRoomId(null);
-            toast(L('ຍົກເລີກການຈອງສຳເລັດ', 'Booking cancelled'), 'info');
+            toast(
+              refundAmount > 0
+                ? L(`ຍົກເລີກສຳເລັດ (ຄືນເງິນ ${formatCurrency(refundAmount)})`, `Cancelled (Refunded ${formatCurrency(refundAmount)})`)
+                : L('ຍົກເລີກສຳເລັດ — ຫ້ອງພ້ອມຂາຍແລ້ວ', 'Cancelled — Room is now available'),
+              'info'
+            );
           }}
         />
       )}
@@ -1777,7 +2005,14 @@ export default function CashierPage({ navigate }) {
       {showShiftCloseModal && (
         <CashierShiftCloseModal
           viewDate={viewDate}
-          onShiftClosed={() => setRefreshShift(c => c + 1)}
+          onShiftClosed={(_saved, closedDate) => {
+            setShowShiftCloseModal(false);
+            setRefreshShift(c => c + 1);
+            if (navigate) {
+              navigate('booking', { date: closedDate || viewDate || today, viewMode: 'daily_sheet' });
+            }
+          }}
+          onShiftReopened={() => setShowShiftCloseModal(false)}
           onClose={() => setShowShiftCloseModal(false)}
         />
       )}
@@ -1797,6 +2032,51 @@ export default function CashierPage({ navigate }) {
             toast(L('ບັນທຶກການຈອງສຳເລັດ (ລໍຖ້າລູກຄ້າໂອນເງິນ)', 'Booking recorded (pending payment)'), 'info');
           }}
         />
+      )}
+      {breakfastModalVoucher && (
+        <div
+          className="modal-overlay"
+          onClick={(e) => e.target === e.currentTarget && setBreakfastModalVoucher(null)}
+          style={{ zIndex: 9999 }}
+        >
+          <div className="modal" style={{ maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <span className="modal-title">
+                🍳 {L('ບິນອາຫານເຊົ້າ', 'Breakfast Vouchers')} ({breakfastModalVoucher.id}) · {Math.max(1, Number(breakfastModalVoucher.paxCount) || 1)} ໃບ
+              </span>
+              <button type="button" className="modal-close" onClick={() => setBreakfastModalVoucher(null)}>✕</button>
+            </div>
+            <div className="modal-body" style={{ padding: '16px' }}>
+              <PrintBreakfastVoucher
+                voucher={breakfastModalVoucher}
+                hotelInfo={hotelInfo}
+              />
+            </div>
+            <div className="modal-footer no-print" style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setBreakfastModalVoucher(null)}>
+                ✅ {L('ປິດ', 'Close')}
+              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '10px 14px', fontSize: '0.85rem' }}
+                  onClick={() => openBreakfastPrintWindow(breakfastModalVoucher, hotelInfo)}
+                >
+                  📄 {L('ເປີດໜ້າພິມ', 'Open Print')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-lg"
+                  style={{ fontWeight: 800, padding: '10px 22px', fontSize: '0.96rem', background: '#ea580c', color: '#fff', border: 'none' }}
+                  onClick={() => printBreakfastDirectly(breakfastModalVoucher, hotelInfo)}
+                >
+                  🖨️ {L(`ສັ່ງພິມ (${Math.max(1, Number(breakfastModalVoucher.paxCount) || 1)} ໃບ)`, `Print (${Math.max(1, Number(breakfastModalVoucher.paxCount) || 1)})`)}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

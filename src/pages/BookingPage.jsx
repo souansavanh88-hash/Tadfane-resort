@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useHotel } from '../context/HotelContext';
 import { useToast } from '../components/ToastProvider';
 import {
@@ -9,10 +9,11 @@ import BookingForm from '../components/BookingForm';
 import CheckInModal from '../components/CheckInModal';
 import CheckOutModal from '../components/CheckOutModal';
 import RoomModal from '../components/RoomModal';
-import PrintReceipt from '../components/PrintReceipt';
+import PrintReceipt, { printReceiptFromDom } from '../components/PrintReceipt';
 import CheckInRegistrationModal from '../components/CheckInRegistrationModal';
 import ShareBookingModal from '../components/ShareBookingModal';
 import CancelBookingModal from '../components/CancelBookingModal';
+import CashierShiftCloseModal from '../components/CashierShiftCloseModal';
 import { RoomCalendarTable, DateByDateBookingsView, DailyLedgerSheet } from '../components/RoomTableViews';
 
 const TABLE_STATUS_COLORS = {
@@ -26,10 +27,11 @@ const TABLE_STATUS_COLORS = {
 
 const REFUND_METHOD_LABELS = { cash: 'ເງິນສົດ', transfer: 'ໂອນ', qr: 'QR', card: 'ບັດ' };
 
-export default function BookingPage({ navigate }) {
+export default function BookingPage({ navigate, initialFocus = null }) {
   const {
     rooms, bookings, hotelInfo, getRoomStatusOnDate,
-    markNoShow, confirmBooking, markClean, t
+    markNoShow, confirmBooking, markClean,
+    isShiftClosedOnDate, reopenShift, t
   } = useHotel();
   const { toast } = useToast();
 
@@ -37,11 +39,23 @@ export default function BookingPage({ navigate }) {
   const tomorrow = addDays(today, 1);
 
   // Default to 'daily_sheet' (Excel-like day tabs 1..31 showing all rooms)
-  const [viewMode, setViewMode] = useState('daily_sheet'); // 'daily_sheet' | 'by_date' | 'calendar' | 'table' | 'list' | 'rooms'
+  const [viewMode, setViewMode] = useState(initialFocus?.viewMode || 'daily_sheet'); // 'daily_sheet' | 'by_date' | 'calendar' | 'table' | 'list' | 'rooms'
   const [selectedDate, setSelectedDate] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [floorFilter, setFloorFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [showShiftReportModal, setShowShiftReportModal] = useState(false);
+  const [shiftReportDate, setShiftReportDate] = useState('');
+
+  useEffect(() => {
+    if (initialFocus?.viewMode) {
+      setViewMode(initialFocus.viewMode);
+    } else if (initialFocus?.date) {
+      setViewMode('daily_sheet');
+    }
+  }, [initialFocus?.ts, initialFocus?.viewMode, initialFocus?.date]);
+
+  const closedShiftToday = isShiftClosedOnDate ? isShiftClosedOnDate(initialFocus?.date || today) : null;
 
   // Modals
   const [bookingFormState, setBookingFormState] = useState(null); // { preselectedRoom, defaultCheckIn, directCheckIn, bookingToEdit }
@@ -186,6 +200,57 @@ export default function BookingPage({ navigate }) {
 
   return (
     <div className="page-container">
+      {/* Shift Closed Banner (when Cashier shift has been closed) */}
+      {closedShiftToday && (
+        <div
+          className="card"
+          style={{
+            padding: '12px 16px',
+            marginBottom: '12px',
+            background: '#fef2f2',
+            border: '1.5px solid #fca5a5',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ fontSize: '1.4rem' }}>🔒</span>
+            <div>
+              <div style={{ fontWeight: 800, color: '#991b1b', fontSize: '0.94rem' }}>
+                ກະແຄັດເຊຍວັນທີ {formatDate(closedShiftToday.date)} ປິດກະແລ້ວ (ປິດໜ້າຂາຍ POS ຈົນກວ່າຈະເປີດກະໃໝ່)
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#b91c1c' }}>
+                ປິດໂດຍ: <strong>{closedShiftToday.closedBy || 'Cashier'}</strong> · ຍອດລວມ: <strong>{formatCurrency(closedShiftToday.grandTotal)}</strong>
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ fontWeight: 700 }}
+              onClick={() => setShowShiftReportModal(true)}
+            >
+              🖨️ ເບິ່ງ / ພິມໃບປິດກະ
+            </button>
+            <button
+              type="button"
+              className="btn btn-success btn-sm"
+              style={{ fontWeight: 800, background: '#15803d', color: '#fff' }}
+              onClick={() => {
+                reopenShift(closedShiftToday.date);
+                toast(`🔓 ເປີດກະແຄັດເຊຍວັນທີ ${formatDate(closedShiftToday.date)} ແລ້ວ!`, 'success');
+              }}
+            >
+              🔓 ເປີດກະແຄັດເຊຍ (Reopen)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Page Header */}
       <div className="card" style={{ padding: '14px 18px', marginBottom: '14px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
@@ -307,7 +372,13 @@ export default function BookingPage({ navigate }) {
           rooms={rooms}
           bookings={bookings}
           getRoomStatusOnDate={getRoomStatusOnDate}
+          hotelInfo={hotelInfo}
           isOwnerOrReception={true}
+          initialFocus={initialFocus}
+          onOpenShiftClose={(targetD) => {
+            setShiftReportDate(targetD || today);
+            setShowShiftReportModal(true);
+          }}
           onOpenRoom={(room, initialView, dateOverride) =>
             setRoomModalTarget({ room, initialView: initialView || 'detail', dateOverride: dateOverride || today })
           }
@@ -647,6 +718,9 @@ export default function BookingPage({ navigate }) {
                                   <button className="btn btn-secondary btn-sm" onClick={() => openEditBooking(b)}>
                                     ✏️ ແກ້ໄຂ
                                   </button>
+                                  <button className="btn btn-danger btn-sm" onClick={() => handleCancel(b)}>
+                                    ❌ ຍົກເລີກ
+                                  </button>
                                 </>
                               )}
 
@@ -780,7 +854,7 @@ export default function BookingPage({ navigate }) {
             </div>
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={() => setReceiptTarget(null)}>ປິດ</button>
-              <button className="btn btn-primary" onClick={() => window.print()}>🖨️ ພິມໃບບິນ</button>
+              <button className="btn btn-primary" onClick={() => printReceiptFromDom()}>🖨️ ພິມໃບບິນ</button>
             </div>
           </div>
         </div>
@@ -925,6 +999,20 @@ export default function BookingPage({ navigate }) {
             </div>
           </div>
         </div>
+      )}
+
+      {showShiftReportModal && (
+        <CashierShiftCloseModal
+          viewDate={shiftReportDate || closedShiftToday?.date || today}
+          onClose={() => {
+            setShowShiftReportModal(false);
+            setShiftReportDate('');
+          }}
+          onShiftReopened={() => {
+            setShowShiftReportModal(false);
+            setShiftReportDate('');
+          }}
+        />
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { useHotel } from '../context/HotelContext';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDateTime, formatDate, todayStr, toLocalDateStr } from '../data/initialData';
 import { useToast } from './ToastProvider';
+import { printHtmlDocument, escHtml } from '../utils/printHtml';
 
 /** ວັນທີທ້ອງຖິ່ນ 'YYYY-MM-DD' ຂອງ ISO timestamp (ຫຼື ວັນທີທີ່ເປັນ 'YYYY-MM-DD' ຢູ່ແລ້ວ) */
 const localDayOf = (v) => {
@@ -342,8 +343,56 @@ export default function CashierShiftCloseModal({ onClose, viewDate, onShiftClose
     onClose?.();
   };
 
+  const printFromElement = () => {
+    const el = document.getElementById('shift-close-printable');
+    if (!el) {
+      window.print();
+      return;
+    }
+    const clone = el.cloneNode(true);
+    const origInputs = el.querySelectorAll('input');
+    const cloneInputs = clone.querySelectorAll('input');
+    origInputs.forEach((inp, i) => {
+      const target = cloneInputs[i];
+      if (!target) return;
+      if (inp.type === 'checkbox') {
+        target.checked = inp.checked;
+        if (inp.checked) target.setAttribute('checked', 'checked');
+      } else {
+        const valSpan = document.createElement('div');
+        valSpan.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font-weight:800;font-size:13px;';
+        valSpan.textContent = inp.value || inp.placeholder || '-';
+        target.parentNode?.replaceChild(valSpan, target);
+      }
+    });
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>ໃບສະຫຼຸບປິດກະ - ${escHtml(targetDate)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 8mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Noto Sans Lao', system-ui, -apple-system, sans-serif; color: #1e293b; background: #fff; margin: 0; padding: 4px; }
+    .shift-printable { border: none !important; padding: 0 !important; margin: 0 !important; background: #fff !important; }
+    table { width: 100%; border-collapse: collapse; page-break-inside: auto; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    th, td { border-bottom: 1px solid #cbd5e1; }
+  </style>
+</head>
+<body>${clone.outerHTML}</body>
+</html>`;
+    printHtmlDocument(html);
+  };
+
   const handlePrint = () => {
-    window.print();
+    if (isClosedSuccess) {
+      setIsClosedSuccess(false);
+      setTimeout(() => printFromElement(), 150);
+      return;
+    }
+    printFromElement();
   };
 
   const getRoomLabel = (b) => {

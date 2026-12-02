@@ -4,6 +4,7 @@ import {
   formatCurrency, todayStr, addDays, toLocalDateStr, sortRoomsByNumber
 } from '../data/initialData';
 import { exportToCsv } from '../utils/exportCsv';
+import { printHtmlDocument, escHtml } from '../utils/printHtml';
 
 const ROOM_STATUS_STYLE = {
   available: {
@@ -1245,8 +1246,10 @@ export function DailyLedgerSheet({
   rooms,
   bookings,
   getRoomStatusOnDate,
+  hotelInfo = null,
   isOwnerOrReception = true,
   isHousekeeping = false,
+  initialFocus = null,
   onOpenRoom,
   onOpenMultiBooking,
   onQuickCheckIn,
@@ -1254,11 +1257,22 @@ export function DailyLedgerSheet({
   onConfirmPending,
   onRejectPending,
   onCleanRoom,
+  onOpenShiftClose,
 }) {
   const today = todayStr();
-  const [yearMonth, setYearMonth] = useState(today.slice(0, 7)); // 'YYYY-MM'
-  const [selectedDay, setSelectedDay] = useState(Number(today.split('-')[2]));
+  const focusDateStr = initialFocus?.date && /^\d{4}-\d{2}-\d{2}$/.test(initialFocus.date)
+    ? initialFocus.date
+    : today;
+  const [yearMonth, setYearMonth] = useState(focusDateStr.slice(0, 7)); // 'YYYY-MM'
+  const [selectedDay, setSelectedDay] = useState(Number(focusDateStr.split('-')[2]));
   const [showMultiCurrency, setShowMultiCurrency] = useState(false);
+
+  useEffect(() => {
+    if (initialFocus?.date && /^\d{4}-\d{2}-\d{2}$/.test(initialFocus.date)) {
+      setYearMonth(initialFocus.date.slice(0, 7));
+      setSelectedDay(Number(initialFocus.date.split('-')[2]));
+    }
+  }, [initialFocus?.date, initialFocus?.ts]);
   const [fxRates, setFxRates] = useState(loadFxRates);
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedRoomIdsForMulti, setSelectedRoomIdsForMulti] = useState([]);
@@ -1309,7 +1323,11 @@ export function DailyLedgerSheet({
 
     const extraSum = (booking?.extraCharges || []).reduce((s, e) => s + (e.amount || 0), 0);
     const grandTotalLak = booking ? (booking.finalTotal || ((booking.totalAmount || 0) + extraSum)) : 0;
-    const paidLak = booking ? (booking.paidAmount ?? booking.deposit ?? 0) : 0;
+    const paidLak = booking
+      ? (Array.isArray(booking.payments) && booking.payments.length > 0
+          ? booking.payments.reduce((s, p) => s + Number(p.amount || 0), 0)
+          : (booking.paidAmount ?? (Number(booking.deposit || 0) + Number(booking.remainingPaid || 0) + Number(booking.finalPaymentAmount || 0))))
+      : 0;
     const remainingLak = booking ? Math.max(0, grandTotalLak - paidLak) : 0;
 
     return {
@@ -1350,12 +1368,203 @@ export function DailyLedgerSheet({
   const totalPaidLakSum = filteredRows.reduce((s, r) => s + r.paidLak, 0);
   const totalRemainingLakSum = filteredRows.reduce((s, r) => s + r.remainingLak, 0);
 
-  const cashPaidSum = filteredRows
-    .filter(r => r.booking && (r.booking.paymentMethod === 'cash' || !r.booking.paymentMethod))
-    .reduce((s, r) => s + r.paidLak, 0);
-  const bankPaidSum = filteredRows
-    .filter(r => r.booking && r.booking.paymentMethod && r.booking.paymentMethod !== 'cash')
-    .reduce((s, r) => s + r.paidLak, 0);
+  const { cashPaidSum, bankPaidSum, dailyAccountSum, bookingAccountSum } = useMemo(() => {
+    let cash = 0;
+    let bank = 0;
+    let dailyAcc = 0;
+    let bookingAcc = 0;
+
+    filteredRows.forEach(r => {
+      const b = r.booking;
+      if (!b || r.paidLak === 0) return;
+
+      if (Array.isArray(b.payments) && b.payments.length > 0) {
+        b.payments.forEach(p => {
+          const amt = Number(p.amount || 0);
+          const m = String(p.method || 'cash').toLowerCase();
+          if (m === 'cash') cash += amt;
+          else bank += amt;
+
+          const t = String(p.type || '').toLowerCase();
+          if (t === 'deposit' || (t === 'adjust' && ['booked', 'pending'].includes(b.status)) || (t === 'refund' && !b.checkedInAt)) {
+            bookingAcc += amt;
+          } else {
+            dailyAcc += amt;
+          }
+        });
+      } else {
+        const m = String(b.paymentMethod || 'cash').toLowerCase();
+        if (m === 'cash') cash += r.paidLak;
+        else bank += r.paidLak;
+
+        if (['booked', 'pending'].includes(b.status)) {
+          bookingAcc += r.paidLak;
+        } else {
+          dailyAcc += r.paidLak;
+        }
+      }
+    });
+
+    return { cashPaidSum: cash, bankPaidSum: bank, dailyAccountSum: dailyAcc, bookingAccountSum: bookingAcc };
+  }, [filteredRows]);
+
+  const handlePrintDailyReport = () => {
+    const resortName = escHtml(hotelInfo?.name || 'ຣີສອດ ຕາດຟານ (Tad Fane Resort)');
+    const resortSub = escHtml(hotelInfo?.address || 'ບ້ານ ຫຼັກ 38, ເມືອງ ປາກຊ່ອງ, ແຂວງ ຈຳປາສັກ');
+    const printedAt = new Date().toLocaleString('lo-LA');
+    const filterTitle =
+      statusFilter === 'all' ? 'ທຸກຫ້ອງ'
+      : statusFilter === 'available' ? 'ສະເພາະຫ້ອງວ່າງ'
+      : statusFilter === 'booked' ? 'ສະເພາະຫ້ອງຈອງແລ້ວ'
+      : statusFilter === 'occupied' ? 'ສະເພາະຫ້ອງເຂົ້າພັກແລ້ວ'
+      : 'ລໍຢືນຢັນ';
+
+    const rowsHtml = filteredRows.map(({ index, room, status, meta, booking, nights, grandTotalLak, paidLak, remainingLak }) => {
+      const channelName = booking ? (booking.bookingChannel || booking.channel || 'walkin') : '';
+      const rowBg = status === 'occupied' ? '#fff5f5'
+        : status === 'booked' ? '#f3f8ff'
+        : status === 'waiting_checkin' ? '#fffbeb'
+        : (index % 2 === 0 ? '#faf9f5' : '#ffffff');
+      const payText = !booking ? '-'
+        : remainingLak <= 0 ? '<span style="color:#15803d;font-weight:700;">✅ ຈ່າຍຄົບ</span>'
+        : paidLak > 0 ? `<span style="color:#b45309;font-weight:700;">⏳ ຄ້າງ ${fmtNum(remainingLak)}</span>`
+        : `<span style="color:#b91c1c;font-weight:700;">❌ ຍັງບໍ່ຈ່າຍ (${fmtNum(remainingLak)})</span>`;
+
+      return `<tr style="background:${rowBg};">
+        <td style="text-align:center;">${index}</td>
+        <td style="font-weight:${booking ? '700' : '400'};">${booking ? escHtml(booking.guestName || '-') : '—'}</td>
+        <td style="font-size:10px;">${booking ? `<b>${escHtml(channelName)}</b><br/><span style="color:#64748b;font-family:monospace;">${escHtml(booking.id)}</span>` : ''}</td>
+        <td style="text-align:center;font-weight:800;">${escHtml(room.number)}</td>
+        <td>${escHtml((ROOM_TYPES[room.type] || room.type).replace(/^ຫ້ອງ\s+/i, ''))}</td>
+        <td style="text-align:center;">${booking ? (booking.guestCount || room.capacity || 2) : (room.capacity || 2)}</td>
+        <td style="text-align:center;white-space:nowrap;">${booking ? escHtml(shortDate(booking.checkIn)) : ''}</td>
+        <td style="text-align:center;white-space:nowrap;">${booking ? escHtml(shortDate(booking.checkOut)) : ''}</td>
+        <td style="text-align:center;font-weight:${nights > 0 ? '700' : '400'};">${nights}</td>
+        <td style="text-align:right;white-space:nowrap;">${fmtNum(room.price)}</td>
+        ${showMultiCurrency ? `<td style="text-align:right;white-space:nowrap;">${fmtNum(Math.round(room.price / thbRate))}</td><td style="text-align:right;white-space:nowrap;">$${(room.price / usdRate).toFixed(2)}</td>` : ''}
+        <td style="text-align:right;font-weight:${booking ? '800' : '400'};white-space:nowrap;">₭ ${fmtNum(grandTotalLak)}</td>
+        ${showMultiCurrency ? `<td style="text-align:right;white-space:nowrap;">฿ ${fmtNum(Math.round(grandTotalLak / thbRate))}</td><td style="text-align:right;white-space:nowrap;">$${(grandTotalLak / usdRate).toFixed(2)}</td>` : ''}
+        <td style="text-align:center;white-space:nowrap;font-weight:700;color:${meta.color};">${meta.emoji} ${status === 'available' ? 'ຫວ່າງ' : escHtml(meta.label)}</td>
+        <td style="text-align:center;white-space:nowrap;">${payText}</td>
+        <td style="font-size:10px;">${booking?.notes ? escHtml(booking.notes) : ''}</td>
+      </tr>`;
+    }).join('');
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>ລາຍງານຫ້ອງພັກປະຈຳວັນ - ${activeDate}</title>
+  <style>
+    @page { size: A4 landscape; margin: 8mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Noto Sans Lao', system-ui, -apple-system, sans-serif; color: #1e293b; background: #fff; margin: 0; padding: 0; font-size: 11px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #183D2D; padding-bottom: 8px; margin-bottom: 10px; }
+    .hdr-title { font-size: 16px; font-weight: 800; color: #183D2D; }
+    .hdr-sub { font-size: 11px; color: #475569; margin-top: 2px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #f8fafc; }
+    .kpi-lbl { font-size: 9.5px; color: #64748b; }
+    .kpi-val { font-size: 12.5px; font-weight: 800; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 4px 5px; }
+    th { background: #EFE6D5 !important; color: #183D2D; font-weight: 800; }
+    tfoot td { background: #EFE6D5 !important; font-weight: 800; color: #183D2D; }
+    tr { page-break-inside: avoid; }
+    .sigs { display: flex; justify-content: space-around; margin-top: 20px; text-align: center; font-size: 11px; }
+    .sig-box { width: 220px; }
+    .sig-line { border-top: 1px solid #64748b; margin-top: 38px; padding-top: 4px; color: #475569; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <div class="hdr-title">${resortName}</div>
+      <div class="hdr-sub">${resortSub}</div>
+      <div style="font-size:13px;font-weight:800;color:#0f172a;margin-top:4px;">📑 ລາຍງານຫ້ອງພັກ & ລາຍຮັບປະຈຳວັນ — ${escHtml(fullLaoDate(activeDate))} (${escHtml(filterTitle)})</div>
+    </div>
+    <div style="text-align:right;font-size:10px;color:#64748b;">
+      <div>ພິມເມື່ອ: ${escHtml(printedAt)}</div>
+      <div>ຫ້ອງທັງໝົດ: <b>${ledgerRows.length}</b> | ເຂົ້າພັກ: <b style="color:#b91c1c;">${countOccupied}</b> | ຈອງ: <b style="color:#1d4ed8;">${countBooked}</b> | ຫວ່າງ: <b style="color:#15803d;">${countAvail}</b></div>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi" style="background:#f0fdf4;border-color:#86efac;">
+      <div class="kpi-lbl">☀️ ເງິນວັນ (Walk-in / Check-in)</div>
+      <div class="kpi-val" style="color:#15803d;">₭ ${fmtNum(dailyAccountSum)}</div>
+    </div>
+    <div class="kpi" style="background:#eff6ff;border-color:#93c5fd;">
+      <div class="kpi-lbl">📅 ເງິນການຈ່ອງ (ແຍກບັນຊີ)</div>
+      <div class="kpi-val" style="color:#1d4ed8;">₭ ${fmtNum(bookingAccountSum)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">💵 ເງິນສົດ</div>
+      <div class="kpi-val" style="color:#15803d;">₭ ${fmtNum(cashPaidSum)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">🏦 ໂອນ / QR / ບັດ</div>
+      <div class="kpi-val" style="color:#1d4ed8;">₭ ${fmtNum(bankPaidSum)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">💰 ລວມຮັບແລ້ວ</div>
+      <div class="kpi-val" style="color:#183D2D;">₭ ${fmtNum(totalPaidLakSum)}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-lbl">⏳ ຄ້າງຮັບ</div>
+      <div class="kpi-val" style="color:#b45309;">₭ ${fmtNum(totalRemainingLakSum)}</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>ລ/ດ</th>
+        <th>ຊື່ລູກຄ້າ</th>
+        <th>ຊ່ອງທາງ / ID</th>
+        <th>ຫ້ອງ</th>
+        <th>ປະເພດ</th>
+        <th>ຄົນ</th>
+        <th>Check-in</th>
+        <th>Check-out</th>
+        <th>ຄືນ</th>
+        <th>ລາຄາ/ຄືນ</th>
+        ${showMultiCurrency ? '<th>ບາດ/ຄືນ</th><th>ດອນລ້າ/ຄືນ</th>' : ''}
+        <th>ລວມເງິນ</th>
+        ${showMultiCurrency ? '<th>ລວມບາດ</th><th>ລວມດອນລ້າ</th>' : ''}
+        <th>ສະຖານະ</th>
+        <th>ການຈ່າຍເງິນ</th>
+        <th>ໝາຍເຫດ</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+    <tfoot>
+      <tr>
+        <td colspan="8" style="text-align:right;">ລວມທັງໝົດ (${filteredRows.length} ຫ້ອງ):</td>
+        <td style="text-align:center;">${totalNightsSum}</td>
+        <td colspan="${showMultiCurrency ? 3 : 1}" style="text-align:right;">ຍອດລວມ:</td>
+        <td style="text-align:right;">₭ ${fmtNum(totalAmountLakSum)}</td>
+        ${showMultiCurrency ? `<td style="text-align:right;">฿ ${fmtNum(Math.round(totalAmountLakSum / thbRate))}</td><td style="text-align:right;">$${(totalAmountLakSum / usdRate).toFixed(2)}</td>` : ''}
+        <td colspan="3">ຮັບແລ້ວ: ₭ ${fmtNum(totalPaidLakSum)} | ຄ້າງ: ₭ ${fmtNum(totalRemainingLakSum)}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="sigs">
+    <div class="sig-box">
+      <div><b>ຜູ້ສະຫຼຸບລາຍງານ / ແຄັດເຊຍ</b></div>
+      <div class="sig-line">ວັນທີ: ........../........../..........</div>
+    </div>
+    <div class="sig-box">
+      <div><b>ຫົວໜ້າ / ຜູ້ກວດສອບບັນຊີ</b></div>
+      <div class="sig-line">ວັນທີ: ........../........../..........</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    printHtmlDocument(html);
+  };
 
   const handleExportExcelCsv = () => {
     const headers = [
@@ -1469,6 +1678,43 @@ export function DailyLedgerSheet({
             <button className="btn btn-sm btn-success" onClick={handleExportExcelCsv}>
               📥 Export Excel
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              style={{
+                background: '#1d4ed8',
+                borderColor: '#1d4ed8',
+                color: '#fff',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                boxShadow: '0 2px 6px rgba(29, 78, 216, 0.25)',
+              }}
+              onClick={handlePrintDailyReport}
+              title="ພິມໃບລາຍງານຫ້ອງພັກ & ລາຍຮັບປະຈຳວັນ"
+            >
+              🖨️ ພິມລາຍງານປະຈຳວັນ
+            </button>
+            {isOwnerOrReception && onOpenShiftClose && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{
+                  background: '#0f766e',
+                  color: '#fff',
+                  fontWeight: 800,
+                  border: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+                onClick={() => onOpenShiftClose(activeDate)}
+                title="ເປີດໜ້າປິດກະ & ພິມໃບສະຫຼຸບປິດກະ (ແຍກເງິນວັນ / ເງິນການຈ່ອງ)"
+              >
+                🔒 ປິດກະ / ໄລ່ເງິນ
+              </button>
+            )}
             {isOwnerOrReception && (
               <button
                 className="btn btn-sm"
@@ -1986,9 +2232,11 @@ export function DailyLedgerSheet({
             fontWeight: 700,
           }}
         >
-          <div>💵 ປະເພດເງິນສົດ: <span style={{ color: '#15803d' }}>₭ {fmtNum(cashPaidSum)}</span></div>
+          <div>☀️ ເງິນວັນ: <span style={{ color: '#15803d' }}>₭ {fmtNum(dailyAccountSum)}</span></div>
+          <div>📅 ເງິນການຈ່ອງ: <span style={{ color: '#1d4ed8' }}>₭ {fmtNum(bookingAccountSum)}</span></div>
+          <div>💵 ເງິນສົດ: <span style={{ color: '#15803d' }}>₭ {fmtNum(cashPaidSum)}</span></div>
           <div>🏦 ໂອນ / QR / ບັດ: <span style={{ color: '#1d4ed8' }}>₭ {fmtNum(bankPaidSum)}</span></div>
-          <div>💰 ລວມເງິນທີ່ໄດ້ຮັບແລ້ວ: <span style={{ color: 'var(--primary)' }}>₭ {fmtNum(totalPaidLakSum)}</span></div>
+          <div>💰 ລວມຮັບແລ້ວ: <span style={{ color: 'var(--primary)' }}>₭ {fmtNum(totalPaidLakSum)}</span></div>
           <div>⏳ ຄ້າງຮັບ: <span style={{ color: '#b45309' }}>₭ {fmtNum(totalRemainingLakSum)}</span></div>
         </div>
       </div>
