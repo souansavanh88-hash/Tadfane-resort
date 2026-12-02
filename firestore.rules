@@ -92,12 +92,23 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // ປ້ອງກັນບໍ່ໃຫ້ browser ທີ່ເປີດຄ້າງໄວ້ເວີຊັນເກົ່າດຶງຂໍ້ມູນທົດລອງທີ່ລຶບແລ້ວກັບຂຶ້ນ Cloud
+    function isClearedTestBooking(bid) {
+      return bid.matches('^BK2611.*')
+        || bid.matches('^BK261201-.*')
+        || bid in [
+          'BK261202-1252', 'BK261202-1758', 'BK261202-1772', 'BK261202-2119',
+          'BK261202-3560', 'BK261202-5532', 'BK261202-6090', 'BK261202-6368',
+          'BK261202-6377', 'BK261202-6811', 'BK261202-8339', 'BK261202-9267'
+        ];
+    }
+
     // ---------- ຄືນທີ່ຖືກຈອງ (ກັນຈອງຊ້ຳ) ----------
     // ບໍ່ມີຂໍ້ມູນສ່ວນຕົວ — ລູກຄ້າເບິ່ງໄດ້ວ່າຫ້ອງໃດວ່າງ
     match /hotel_room_nights/{nightId} {
       allow read: if true;
       allow update, delete: if isFrontDesk();
-      allow create: if isFrontDesk() || (
+      allow create: if !isClearedTestBooking(request.resource.data.bookingId) && (isFrontDesk() || (
         // ລູກຄ້າຈອງອອນລາຍ: ຕ້ອງສ້າງພ້ອມການຈອງ pending ໃນ batch ດຽວກັນ ແລະ ວັນທີຢູ່ໃນຊ່ວງຂອງການຈອງ
         nightId == request.resource.data.roomId + '_' + request.resource.data.date
         && isDate(request.resource.data.date)
@@ -107,7 +118,7 @@ service cloud.firestore {
         && getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.roomId == request.resource.data.roomId
         && request.resource.data.date >= getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.checkIn
         && request.resource.data.date < getAfter(pathOf('hotel_bookings', request.resource.data.bookingId)).data.checkOut
-      );
+      ));
     }
 
     // ---------- ການຈອງ ----------
@@ -139,18 +150,20 @@ service cloud.firestore {
     match /hotel_bookings/{id} {
       allow read: if anyStaff();
       allow update, delete: if isFrontDesk();
-      allow create: if isFrontDesk() || (request.resource.data.id == id && validGuestBooking(request.resource.data));
+      allow create: if !isClearedTestBooking(id) && (isFrontDesk() || (request.resource.data.id == id && validGuestBooking(request.resource.data)));
     }
 
     // ໜ້າຢືນຢັນການຈອງຂອງລູກຄ້າ — doc id = publicToken (ເດົາບໍ່ໄດ້). ອ່ານໄດ້ທີລະອັນ, ລາຍຊື່ອ່ານບໍ່ໄດ້
     match /hotel_public_bookings/{token} {
       allow get: if true;
       allow list: if isFrontDesk();
-      allow create, delete: if isFrontDesk();
-      allow create: if request.resource.data.publicToken == token
+      allow delete: if isFrontDesk();
+      allow create: if !isClearedTestBooking(request.resource.data.id) && (isFrontDesk() || (
+        request.resource.data.publicToken == token
         && existsAfter(pathOf('hotel_bookings', request.resource.data.id))
         && !exists(pathOf('hotel_bookings', request.resource.data.id))
-        && getAfter(pathOf('hotel_bookings', request.resource.data.id)).data.publicToken == token;
+        && getAfter(pathOf('hotel_bookings', request.resource.data.id)).data.publicToken == token
+      ));
       // ລູກຄ້າເຊັນຊື່ໄດ້ຢ່າງດຽວ
       allow update: if isFrontDesk() || (
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['signatureDataUrl', 'signedAt', 'updatedAt'])
